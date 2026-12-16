@@ -63,8 +63,8 @@ struct FilePreviewSheet: View {
         }
         .task {
             let url = target.url
-            text = await Task.detached {
-                guard let data = try? Data(contentsOf: url), data.count < 3_000_000, !data.prefix(8000).contains(0) else { return nil as String? }
+            text = await Task.detached { () -> String? in
+                guard let data = try? Data(contentsOf: url), data.count < 3_000_000, !data.prefix(8000).contains(0) else { return nil }
                 return String(data: data, encoding: .utf8)
             }.value
         }

@@ -230,8 +230,8 @@ struct AttachmentImage: View {
         }
         .task(id: url) {
             let target = url
-            image = await Task.detached(priority: .utility) {
-                guard let data = try? Data(contentsOf: target), let full = UIImage(data: data) else { return nil as UIImage? }
+            image = await Task.detached(priority: .utility) { () -> UIImage? in
+                guard let data = try? Data(contentsOf: target), let full = UIImage(data: data) else { return nil }
                 return full.preparingThumbnail(of: CGSize(width: 240, height: 240)) ?? full
             }.value
         }
