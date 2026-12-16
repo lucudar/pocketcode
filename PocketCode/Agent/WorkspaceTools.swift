@@ -1,0 +1,497 @@
+import Foundation
+
+struct ToolResult {
+    var output: String
+    var isError: Bool
+    var title: String?
+}
+
+private struct ToolFailure: Error {
+    let message: String
+    init(_ message: String) { self.message = message }
+}
+
+/// File-system tools the local agent can call. Everything is sandboxed to the project root.
+final class WorkspaceTools {
+    let root: URL
+    private let fm = FileManager.default
+    private let rootPath: String
+
+    static let ignoredNames: Set<String> = [
+        ".git", ".pocketcode", "node_modules", ".build", "build", "DerivedData", "Pods",
+        ".DS_Store", "__pycache__", ".venv", "venv", "dist", ".next", ".gradle", ".idea", "target",
+    ]
+
+    static let mutatingTools: Set<String> = ["write", "edit", "delete", "move"]
+
+    init(root: URL) {
+        self.root = root.standardizedFileURL
+        self.rootPath = root.standardizedFileURL.path
+    }
+
+    // MARK: - Specs
+
+    static func specs(mode: AgentMode) -> [LLMToolSpec] {
+        func obj(_ props: [String: [String: Any]], required: [String]) -> [String: Any] {
+            ["type": "object", "properties": props, "required": required]
+        }
+        func str(_ d: String) -> [String: Any] { ["type": "string", "description": d] }
+        func int(_ d: String) -> [String: Any] { ["type": "integer", "description": d] }
+
+        var specs: [LLMToolSpec] = [
+            LLMToolSpec(
+                name: "list",
+                description: "List files and directories as a tree. Use it first to understand the project layout.",
+                parameters: obj(["path": str("Directory relative to the project root. Omit for the root.")], required: [])
+            ),
+            LLMToolSpec(
+                name: "read",
+                description: "Read a text file. Returns lines prefixed with line numbers. Use offset/limit for large files.",
+                parameters: obj([
+                    "filePath": str("File path relative to the project root"),
+                    "offset": int("1-based line number to start from"),
+                    "limit": int("Maximum number of lines to read (default 2000)"),
+                ], required: ["filePath"])
+            ),
+            LLMToolSpec(
+                name: "glob",
+                description: "Find files by glob pattern, e.g. \"**/*.swift\" or \"src/*.ts\".",
+                parameters: obj([
+                    "pattern": str("Glob pattern"),
+                    "path": str("Directory to search in (optional)"),
+                ], required: ["pattern"])
+            ),
+            LLMToolSpec(
+                name: "grep",
+                description: "Search file contents with a regular expression. Returns matching lines as path:line: text.",
+                parameters: obj([
+                    "pattern": str("Regular expression"),
+                    "include": str("Optional glob to filter files, e.g. \"*.py\""),
+                    "path": str("Directory to search in (optional)"),
+                ], required: ["pattern"])
+            ),
+            LLMToolSpec(
+                name: "webfetch",
+                description: "Fetch a URL and return its text content (HTML is converted to plain text).",
+                parameters: obj(["url": str("Absolute http(s) URL")], required: ["url"])
+            ),
+        ]
+
+        if mode == .build {
+            specs += [
+                LLMToolSpec(
+                    name: "write",
+                    description: "Create or overwrite a file with the full content. Prefer `edit` for changing existing files.",
+                    parameters: obj([
+                        "filePath": str("File path relative to the project root"),
+                        "content": str("Full file content"),
+                    ], required: ["filePath", "content"])
+                ),
+                LLMToolSpec(
+                    name: "edit",
+                    description: "Replace an exact string in a file. oldString must match exactly (including whitespace) and be unique unless replaceAll is true. Read the file first.",
+                    parameters: obj([
+                        "filePath": str("File path relative to the project root"),
+                        "oldString": str("Exact text to replace"),
+                        "newString": str("Replacement text"),
+                        "replaceAll": ["type": "boolean", "description": "Replace every occurrence"],
+                    ], required: ["filePath", "oldString", "newString"])
+                ),
+                LLMToolSpec(
+                    name: "delete",
+                    description: "Delete a file or directory.",
+                    parameters: obj(["path": str("Path relative to the project root")], required: ["path"])
+                ),
+                LLMToolSpec(
+                    name: "move",
+                    description: "Move or rename a file or directory.",
+                    parameters: obj([
+                        "source": str("Existing path"),
+                        "destination": str("New path"),
+                    ], required: ["source", "destination"])
+                ),
+            ]
+        }
+        return specs
+    }
+
+    // MARK: - Dispatch
+
+    func run(name: String, arguments: String) async -> ToolResult {
+        let args = JSONValue.parse(arguments) ?? .object([:])
+        do {
+            var result: ToolResult
+            switch name {
+            case "list": result = try list(args["path"]?.string)
+            case "read": result = try read(args)
+            case "write": result = try write(args)
+            case "edit": result = try edit(args)
+            case "glob": result = try glob(args)
+            case "grep": result = try grep(args)
+            case "delete": result = try delete(args)
+            case "move": result = try move(args)
+            case "webfetch": result = try await webfetch(args)
+            default: throw ToolFailure("Неизвестный инструмент: \(name)")
+            }
+            if result.output.count > 40_000 {
+                result.output = String(result.output.prefix(40_000)) + "\n… (вывод обрезан)"
+            }
+            return result
+        } catch let failure as ToolFailure {
+            return ToolResult(output: "Error: \(failure.message)", isError: true, title: nil)
+        } catch {
+            return ToolResult(output: "Error: \(error.localizedDescription)", isError: true, title: nil)
+        }
+    }
+
+    // MARK: - Paths
+
+    func resolve(_ raw: String?) throws -> URL {
+        var p = (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if p.hasPrefix(rootPath) { p = String(p.dropFirst(rootPath.count)) }
+        while p.hasPrefix("/") { p.removeFirst() }
+        if p.hasPrefix("./") { p.removeFirst(2) }
+        let url = (p.isEmpty || p == ".") ? root : root.appendingPathComponent(p)
+        let std = url.standardizedFileURL
+        guard std.path == rootPath || std.path.hasPrefix(rootPath + "/") else {
+            throw ToolFailure("Путь вне проекта: \(raw ?? "")")
+        }
+        return std
+    }
+
+    func relative(_ url: URL) -> String {
+        let path = url.standardizedFileURL.path
+        if path == rootPath { return "." }
+        if path.hasPrefix(rootPath + "/") { return String(path.dropFirst(rootPath.count + 1)) }
+        return path
+    }
+
+    private func isDirectory(_ url: URL) -> Bool {
+        var isDir: ObjCBool = false
+        return fm.fileExists(atPath: url.path, isDirectory: &isDir) && isDir.boolValue
+    }
+
+    private func required(_ args: JSONValue, _ key: String) throws -> String {
+        guard let v = args[key]?.string else { throw ToolFailure("Не указан параметр \(key)") }
+        return v
+    }
+
+    // MARK: - list
+
+    private func list(_ path: String?) throws -> ToolResult {
+        let dir = try resolve(path)
+        guard isDirectory(dir) else { throw ToolFailure("Не папка: \(relative(dir))") }
+        var lines: [String] = []
+        var count = 0
+        let limit = 500
+
+        func walk(_ url: URL, depth: Int) {
+            guard count < limit else { return }
+            let items = (try? fm.contentsOfDirectory(at: url, includingPropertiesForKeys: [.isDirectoryKey])) ?? []
+            let sorted = items.sorted { a, b in
+                let ad = isDirectory(a), bd = isDirectory(b)
+                if ad != bd { return ad }
+                return a.lastPathComponent.lowercased() < b.lastPathComponent.lowercased()
+            }
+            for item in sorted {
+                let name = item.lastPathComponent
+                if Self.ignoredNames.contains(name) { continue }
+                let dir = isDirectory(item)
+                lines.append(String(repeating: "  ", count: depth) + name + (dir ? "/" : ""))
+                count += 1
+                if count >= limit {
+                    lines.append("… (список обрезан)")
+                    return
+                }
+                if dir && depth < 8 { walk(item, depth: depth + 1) }
+            }
+        }
+
+        walk(dir, depth: 0)
+        let header = relative(dir) == "." ? "./" : relative(dir) + "/"
+        let body = lines.isEmpty ? "(пусто)" : lines.joined(separator: "\n")
+        return ToolResult(output: header + "\n" + body, isError: false, title: relative(dir))
+    }
+
+    /// Shallow overview used in the system prompt.
+    func overview(maxEntries: Int = 80) -> String {
+        (try? list(nil).output).map { out -> String in
+            let lines = out.components(separatedBy: "\n")
+            if lines.count > maxEntries { return lines.prefix(maxEntries).joined(separator: "\n") + "\n…" }
+            return out
+        } ?? ""
+    }
+
+    // MARK: - read
+
+    private func readText(_ url: URL) throws -> String {
+        guard fm.fileExists(atPath: url.path) else { throw ToolFailure("Файл не найден: \(relative(url))") }
+        guard !isDirectory(url) else { throw ToolFailure("Это папка, используйте list: \(relative(url))") }
+        let data = try Data(contentsOf: url)
+        if data.count > 8_000_000 { throw ToolFailure("Файл слишком большой (\(data.count / 1024) КБ)") }
+        if data.prefix(8000).contains(0) { throw ToolFailure("Бинарный файл: \(relative(url))") }
+        if let s = String(data: data, encoding: .utf8) { return s }
+        if let s = String(data: data, encoding: .isoLatin1) { return s }
+        throw ToolFailure("Не удалось прочитать файл как текст")
+    }
+
+    private func read(_ args: JSONValue) throws -> ToolResult {
+        let url = try resolve(try required(args, "filePath"))
+        let text = try readText(url)
+        let lines = text.components(separatedBy: "\n")
+        let start = max(0, (args["offset"]?.int ?? 1) - 1)
+        let limit = max(1, args["limit"]?.int ?? 2000)
+        guard start < max(lines.count, 1) else {
+            throw ToolFailure("offset за пределами файла (всего строк: \(lines.count))")
+        }
+        let end = min(lines.count, start + limit)
+        var out: [String] = []
+        out.reserveCapacity(end - start)
+        for i in start..<end {
+            let n = String(i + 1)
+            var line = lines[i]
+            if line.count > 2000 { line = String(line.prefix(2000)) + "…" }
+            out.append(String(repeating: " ", count: max(0, 6 - n.count)) + n + "\t" + line)
+        }
+        var result = out.joined(separator: "\n")
+        if end < lines.count {
+            result += "\n\n(показаны строки \(start + 1)–\(end) из \(lines.count); используйте offset, чтобы читать дальше)"
+        }
+        if text.isEmpty { result = "(пустой файл)" }
+        return ToolResult(output: result, isError: false, title: relative(url))
+    }
+
+    // MARK: - write / edit
+
+    private func write(_ args: JSONValue) throws -> ToolResult {
+        let url = try resolve(try required(args, "filePath"))
+        let content = args["content"]?.string ?? ""
+        let existed = fm.fileExists(atPath: url.path)
+        try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try content.write(to: url, atomically: true, encoding: .utf8)
+        let lines = content.components(separatedBy: "\n").count
+        let verb = existed ? "Перезаписан" : "Создан"
+        return ToolResult(output: "\(verb) файл \(relative(url)) (\(lines) строк)", isError: false, title: relative(url))
+    }
+
+    private func edit(_ args: JSONValue) throws -> ToolResult {
+        let url = try resolve(try required(args, "filePath"))
+        let oldString = try required(args, "oldString")
+        let newString = args["newString"]?.string ?? ""
+        let replaceAll = args["replaceAll"]?.bool ?? false
+
+        if oldString.isEmpty {
+            if fm.fileExists(atPath: url.path) {
+                throw ToolFailure("oldString пустой, а файл уже существует. Используйте write для перезаписи.")
+            }
+            try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try newString.write(to: url, atomically: true, encoding: .utf8)
+            return ToolResult(output: "Создан файл \(relative(url))", isError: false, title: relative(url))
+        }
+
+        var text = try readText(url)
+        var old = oldString
+        var new = newString
+        var count = text.components(separatedBy: old).count - 1
+
+        if count == 0 && text.contains("\r\n") {
+            old = oldString.replacingOccurrences(of: "\n", with: "\r\n")
+            new = newString.replacingOccurrences(of: "\n", with: "\r\n")
+            count = text.components(separatedBy: old).count - 1
+        }
+        guard count > 0 else {
+            throw ToolFailure("oldString не найден в \(relative(url)). Прочитайте файл и скопируйте фрагмент точно, с отступами.")
+        }
+        if count > 1 && !replaceAll {
+            throw ToolFailure("oldString найден \(count) раз. Добавьте больше контекста или используйте replaceAll.")
+        }
+        if replaceAll {
+            text = text.replacingOccurrences(of: old, with: new)
+        } else if let range = text.range(of: old) {
+            text.replaceSubrange(range, with: new)
+        }
+        try text.write(to: url, atomically: true, encoding: .utf8)
+        let suffix = replaceAll && count > 1 ? " (\(count) замен)" : ""
+        return ToolResult(output: "Файл \(relative(url)) изменён\(suffix)", isError: false, title: relative(url))
+    }
+
+    // MARK: - glob / grep
+
+    private func allFiles(under dir: URL) -> [URL] {
+        var out: [URL] = []
+        let keys: [URLResourceKey] = [.isDirectoryKey]
+        guard let enumerator = fm.enumerator(at: dir, includingPropertiesForKeys: keys) else { return [] }
+        while let next = enumerator.nextObject() {
+            guard let url = next as? URL else { continue }
+            let name = url.lastPathComponent
+            let isDir = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
+            if Self.ignoredNames.contains(name) {
+                if isDir { enumerator.skipDescendants() }
+                continue
+            }
+            if !isDir { out.append(url) }
+            if out.count >= 20_000 { break }
+        }
+        return out
+    }
+
+    static func globRegex(_ pattern: String) -> NSRegularExpression? {
+        var p = pattern.trimmingCharacters(in: .whitespaces)
+        if p.hasPrefix("./") { p.removeFirst(2) }
+        while p.hasPrefix("/") { p.removeFirst() }
+        let chars = Array(p)
+        var r = p.contains("/") ? "^" : "^(?:.*/)?"
+        var i = 0
+        var braceDepth = 0
+        while i < chars.count {
+            let c = chars[i]
+            switch c {
+            case "*":
+                if i + 1 < chars.count && chars[i + 1] == "*" {
+                    if i + 2 < chars.count && chars[i + 2] == "/" {
+                        r += "(?:.*/)?"
+                        i += 3
+                    } else {
+                        r += ".*"
+                        i += 2
+                    }
+                    continue
+                }
+                r += "[^/]*"
+            case "?":
+                r += "[^/]"
+            case "{":
+                braceDepth += 1
+                r += "(?:"
+            case "}":
+                if braceDepth > 0 { braceDepth -= 1; r += ")" } else { r += "\\}" }
+            case ",":
+                r += braceDepth > 0 ? "|" : ","
+            case ".", "+", "(", ")", "^", "$", "|", "[", "]", "\\":
+                r += "\\" + String(c)
+            default:
+                r.append(c)
+            }
+            i += 1
+        }
+        r += "$"
+        return try? NSRegularExpression(pattern: r, options: [.caseInsensitive])
+    }
+
+    private static func matches(_ regex: NSRegularExpression, _ s: String) -> Bool {
+        regex.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)) != nil
+    }
+
+    private func glob(_ args: JSONValue) throws -> ToolResult {
+        let pattern = try required(args, "pattern")
+        let dir = try resolve(args["path"]?.string)
+        guard let regex = Self.globRegex(pattern) else { throw ToolFailure("Некорректный шаблон") }
+        let base = dir.standardizedFileURL.path
+        let found = allFiles(under: dir)
+            .map { url -> String in
+                let p = url.standardizedFileURL.path
+                return p.hasPrefix(base + "/") ? String(p.dropFirst(base.count + 1)) : url.lastPathComponent
+            }
+            .filter { Self.matches(regex, $0) }
+            .sorted()
+        let prefix = relative(dir) == "." ? "" : relative(dir) + "/"
+        let shown = found.prefix(300).map { prefix + $0 }
+        var out = shown.isEmpty ? "Ничего не найдено" : shown.joined(separator: "\n")
+        if found.count > 300 { out += "\n… и ещё \(found.count - 300)" }
+        return ToolResult(output: out, isError: false, title: pattern)
+    }
+
+    private func grep(_ args: JSONValue) throws -> ToolResult {
+        let pattern = try required(args, "pattern")
+        let dir = try resolve(args["path"]?.string)
+        let regex: NSRegularExpression
+        do {
+            regex = try NSRegularExpression(pattern: pattern)
+        } catch {
+            regex = try NSRegularExpression(pattern: NSRegularExpression.escapedPattern(for: pattern))
+        }
+        let include = args["include"]?.string.flatMap { Self.globRegex($0) }
+        var results: [String] = []
+        var total = 0
+        let maxResults = 200
+
+        for url in allFiles(under: dir) {
+            let rel = relative(url)
+            if let include, !Self.matches(include, rel) { continue }
+            guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size < 2_000_000 else { continue }
+            guard let data = try? Data(contentsOf: url), !data.prefix(4000).contains(0),
+                  let text = String(data: data, encoding: .utf8) else { continue }
+            for (i, line) in text.components(separatedBy: "\n").enumerated() {
+                if Self.matches(regex, line) {
+                    total += 1
+                    if results.count < maxResults {
+                        let trimmed = line.trimmingCharacters(in: .whitespaces)
+                        results.append("\(rel):\(i + 1): \(trimmed.prefix(240))")
+                    }
+                }
+            }
+        }
+        var out = results.isEmpty ? "Совпадений нет" : results.joined(separator: "\n")
+        if total > maxResults { out += "\n… всего совпадений: \(total)" }
+        return ToolResult(output: out, isError: false, title: pattern)
+    }
+
+    // MARK: - delete / move
+
+    private func delete(_ args: JSONValue) throws -> ToolResult {
+        let url = try resolve(try required(args, "path"))
+        guard url.path != rootPath else { throw ToolFailure("Нельзя удалить корень проекта") }
+        guard fm.fileExists(atPath: url.path) else { throw ToolFailure("Не найдено: \(relative(url))") }
+        try fm.removeItem(at: url)
+        return ToolResult(output: "Удалено: \(relative(url))", isError: false, title: relative(url))
+    }
+
+    private func move(_ args: JSONValue) throws -> ToolResult {
+        let src = try resolve(try required(args, "source"))
+        let dst = try resolve(try required(args, "destination"))
+        guard fm.fileExists(atPath: src.path) else { throw ToolFailure("Не найдено: \(relative(src))") }
+        guard !fm.fileExists(atPath: dst.path) else { throw ToolFailure("Уже существует: \(relative(dst))") }
+        try fm.createDirectory(at: dst.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try fm.moveItem(at: src, to: dst)
+        return ToolResult(output: "\(relative(src)) → \(relative(dst))", isError: false, title: relative(dst))
+    }
+
+    // MARK: - webfetch
+
+    private func webfetch(_ args: JSONValue) async throws -> ToolResult {
+        let raw = try required(args, "url")
+        guard let url = URL(string: raw), let scheme = url.scheme, ["http", "https"].contains(scheme.lowercased()) else {
+            throw ToolFailure("Некорректный URL")
+        }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 30
+        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) PocketCode", forHTTPHeaderField: "User-Agent")
+        let (data, response) = try await URLSession.shared.data(for: req)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<400).contains(status) else { throw ToolFailure("HTTP \(status)") }
+        var text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) ?? ""
+        let contentType = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Type") ?? ""
+        if contentType.contains("html") || text.lowercased().contains("<html") {
+            text = Self.htmlToText(text)
+        }
+        return ToolResult(output: String(text.prefix(40_000)), isError: false, title: url.host ?? raw)
+    }
+
+    static func htmlToText(_ html: String) -> String {
+        var s = html
+        let patterns: [(String, String)] = [
+            ("(?is)<(script|style|noscript|svg|head)[^>]*>.*?</\\1>", " "),
+            ("(?i)<br\\s*/?>", "\n"),
+            ("(?i)</(p|div|h[1-6]|li|tr|section|article|pre)>", "\n"),
+            ("(?s)<[^>]+>", ""),
+            ("[ \\t]+", " "),
+            ("\\n\\s*\\n+", "\n\n"),
+        ]
+        for (pattern, replacement) in patterns {
+            s = s.replacingOccurrences(of: pattern, with: replacement, options: .regularExpression)
+        }
+        let entities = ["&nbsp;": " ", "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": "\"", "&#39;": "'", "&apos;": "'"]
+        for (k, v) in entities { s = s.replacingOccurrences(of: k, with: v) }
+        return s.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}

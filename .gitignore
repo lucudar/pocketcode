@@ -1,0 +1,11 @@
+# Xcode / XcodeGen
+*.xcodeproj
+*.xcworkspace
+PocketCode/Info.plist
+build/
+DerivedData/
+xcuserdata/
+Payload/
+*.ipa
+xcodebuild.log
+.DS_Store
