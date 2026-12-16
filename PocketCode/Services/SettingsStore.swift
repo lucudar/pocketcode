@@ -14,7 +14,11 @@ final class SettingsStore: ObservableObject {
     @Published var defaultModel: ModelRef? { didSet { save() } }
     @Published var accent: AccentChoice { didSet { save() } }
     @Published var appearance: AppearanceChoice { didSet { save() } }
-    @Published var maxSteps: Int { didSet { save() } }
+    @Published var contextWindow: Int { didSet { save() } }
+    @Published var autoCompact: Bool { didSet { save() } }
+    @Published var defaultEffort: ReasoningEffort { didSet { save() } }
+    @Published var mcpServers: [MCPServerConfig] { didSet { save() } }
+    @Published var sshHosts: [SSHHostConfig] { didSet { save() } }
     @Published var customInstructions: String { didSet { save() } }
     @Published var codeFontSize: Double { didSet { save() } }
     @Published var serifResponses: Bool { didSet { save() } }
@@ -26,7 +30,11 @@ final class SettingsStore: ObservableObject {
         var defaultModel: ModelRef?
         var accent: AccentChoice?
         var appearance: AppearanceChoice?
-        var maxSteps: Int?
+        var contextWindow: Int?
+        var autoCompact: Bool?
+        var defaultEffort: ReasoningEffort?
+        var mcpServers: [MCPServerConfig]?
+        var sshHosts: [SSHHostConfig]?
         var customInstructions: String?
         var codeFontSize: Double?
         var serifResponses: Bool?
@@ -45,7 +53,11 @@ final class SettingsStore: ObservableObject {
         defaultModel = stored.defaultModel
         accent = stored.accent ?? .orange
         appearance = stored.appearance ?? .system
-        maxSteps = stored.maxSteps ?? 40
+        contextWindow = stored.contextWindow ?? 128_000
+        autoCompact = stored.autoCompact ?? true
+        defaultEffort = stored.defaultEffort ?? .auto
+        mcpServers = stored.mcpServers ?? []
+        sshHosts = stored.sshHosts ?? []
         customInstructions = stored.customInstructions ?? ""
         codeFontSize = stored.codeFontSize ?? 13
         serifResponses = stored.serifResponses ?? true
@@ -59,7 +71,11 @@ final class SettingsStore: ObservableObject {
             defaultModel: defaultModel,
             accent: accent,
             appearance: appearance,
-            maxSteps: maxSteps,
+            contextWindow: contextWindow,
+            autoCompact: autoCompact,
+            defaultEffort: defaultEffort,
+            mcpServers: mcpServers,
+            sshHosts: sshHosts,
             customInstructions: customInstructions,
             codeFontSize: codeFontSize,
             serifResponses: serifResponses
@@ -155,6 +171,58 @@ final class SettingsStore: ObservableObject {
     func deleteServer(_ id: String) {
         servers.removeAll { $0.id == id }
         Keychain.set(nil, for: "server.\(id)")
+    }
+
+    // MARK: MCP
+
+    func mcpHeader(_ id: String) -> String? { Keychain.get("mcp.\(id)") }
+    func setMCPHeader(_ value: String, for id: String) {
+        let v = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        Keychain.set(v.isEmpty ? nil : v, for: "mcp.\(id)")
+    }
+
+    func upsertMCP(_ server: MCPServerConfig) {
+        if let i = mcpServers.firstIndex(where: { $0.id == server.id }) {
+            if mcpServers[i] != server { mcpServers[i] = server }
+        } else {
+            mcpServers.append(server)
+        }
+    }
+
+    func deleteMCP(_ id: String) {
+        mcpServers.removeAll { $0.id == id }
+        Keychain.set(nil, for: "mcp.\(id)")
+    }
+
+    // MARK: SSH
+
+    func sshSecret(_ id: String) -> String? { Keychain.get("ssh.\(id)") }
+    func setSSHSecret(_ value: String, for id: String) {
+        Keychain.set(value.isEmpty ? nil : value, for: "ssh.\(id)")
+    }
+    func sshPassphrase(_ id: String) -> String? { Keychain.get("ssh.pass.\(id)") }
+    func setSSHPassphrase(_ value: String, for id: String) {
+        Keychain.set(value.isEmpty ? nil : value, for: "ssh.pass.\(id)")
+    }
+
+    func upsertSSH(_ host: SSHHostConfig) {
+        if let i = sshHosts.firstIndex(where: { $0.id == host.id }) {
+            if sshHosts[i] != host { sshHosts[i] = host }
+        } else {
+            sshHosts.append(host)
+        }
+    }
+
+    func deleteSSH(_ id: String) {
+        sshHosts.removeAll { $0.id == id }
+        Keychain.set(nil, for: "ssh.\(id)")
+        Keychain.set(nil, for: "ssh.pass.\(id)")
+        SSHKnownHosts.forget(id)
+    }
+
+    func sshHost(_ id: String?) -> SSHHostConfig? {
+        guard let id else { return nil }
+        return sshHosts.first { $0.id == id }
     }
 
     func api(for server: ServerConfig) -> OpenCodeAPI? {

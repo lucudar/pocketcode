@@ -12,7 +12,7 @@ struct OpenAIClient: LLMClient {
         var arguments: String = ""
     }
 
-    func stream(system: String, messages: [LLMMessage], tools: [LLMToolSpec]) -> AsyncThrowingStream<LLMEvent, Error> {
+    func stream(system: String, messages: [LLMMessage], tools: [LLMToolSpec], options: LLMOptions) -> AsyncThrowingStream<LLMEvent, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
@@ -32,6 +32,13 @@ struct OpenAIClient: LLMClient {
                         "messages": Self.buildMessages(system: system, messages: messages),
                         "stream_options": ["include_usage": true],
                     ]
+                    if options.effort != .auto {
+                        if baseURL.contains("openrouter.ai") {
+                            body["reasoning"] = ["effort": options.effort.rawValue]
+                        } else {
+                            body["reasoning_effort"] = options.effort.rawValue
+                        }
+                    }
                     if !tools.isEmpty {
                         body["tools"] = tools.map { t -> [String: Any] in
                             [
@@ -110,7 +117,15 @@ struct OpenAIClient: LLMClient {
         for m in messages {
             switch m.role {
             case .user:
-                out.append(["role": "user", "content": m.text])
+                if m.images.isEmpty {
+                    out.append(["role": "user", "content": m.text])
+                } else {
+                    var content: [[String: Any]] = m.images.map { img in
+                        ["type": "image_url", "image_url": ["url": "data:\(img.mime);base64,\(img.base64)"]]
+                    }
+                    if !m.text.isEmpty { content.append(["type": "text", "text": m.text]) }
+                    out.append(["role": "user", "content": content])
+                }
             case .assistant:
                 var d: [String: Any] = ["role": "assistant"]
                 if m.text.isEmpty && !m.toolCalls.isEmpty {

@@ -16,6 +16,10 @@ struct ToolCallInfo: Codable, Hashable {
     var status: ToolStatus
     var title: String?
     var errorText: String?
+    /// Files this call created, changed or deleted (for the changes card and undo).
+    var changes: [FileChange]?
+    /// Tool calls made by a sub-agent (for the `task` tool).
+    var subCalls: [ToolCallInfo]?
 
     var inputJSON: JSONValue? { JSONValue.parse(input) }
 
@@ -33,11 +37,56 @@ struct ToolCallInfo: Codable, Hashable {
     }
 }
 
+/// One file touched by the agent, with enough content to show a diff and to undo it.
+struct FileChange: Codable, Hashable, Identifiable {
+    var id: String = UUID().uuidString
+    var path: String
+    var before: String?
+    var after: String?
+    var existedBefore: Bool
+    var existsAfter: Bool
+    var added: Int
+    var removed: Int
+    /// Copy of the previous file (binary, large or a folder) kept in .pocketcode/trash for undo.
+    var backupPath: String?
+    /// Set when the file was moved here from another path.
+    var movedFrom: String?
+    var reverted: Bool?
+
+    var isDeletion: Bool { existedBefore && !existsAfter }
+    var isCreation: Bool { !existedBefore && existsAfter }
+
+    static func make(path: String, before: String?, after: String?, existedBefore: Bool, existsAfter: Bool,
+                     backupPath: String? = nil, movedFrom: String? = nil) -> FileChange {
+        let stats = DiffLine.stats(DiffLine.compute(old: before ?? "", new: after ?? ""))
+        return FileChange(
+            path: path, before: before, after: after,
+            existedBefore: existedBefore, existsAfter: existsAfter,
+            added: stats.added, removed: stats.removed,
+            backupPath: backupPath, movedFrom: movedFrom
+        )
+    }
+}
+
+/// A photo or file the user attached to a message. Stored inside the chat workspace.
+struct Attachment: Codable, Hashable, Identifiable {
+    var id: String = UUID().uuidString
+    var name: String
+    var mime: String
+    /// Path relative to the workspace root (under .pocketcode/attachments).
+    var path: String
+    var size: Int
+    var isImage: Bool
+}
+
 enum PartKind: Codable, Hashable {
     case text(String)
     case reasoning(String)
     case tool(ToolCallInfo)
     case file(String)
+    case attachment(Attachment)
+    /// Everything before this point was summarized to free up context.
+    case compaction(String)
 }
 
 struct ChatPart: Codable, Identifiable, Hashable {
@@ -58,6 +107,9 @@ struct ChatMessage: Codable, Identifiable, Hashable {
     var error: String?
     var model: String?
     var isStreaming: Bool?
+    /// Anthropic thinking signature for this step (needed to continue tool use with thinking on).
+    var thinkingSignature: String?
+    var thinkingSeconds: Double?
 
     init(
         id: String = UUID().uuidString,
@@ -85,6 +137,28 @@ struct ChatMessage: Codable, Identifiable, Hashable {
             return nil
         }
         .joined(separator: "\n\n")
+    }
+
+    var attachments: [Attachment] {
+        parts.compactMap { part -> Attachment? in
+            if case .attachment(let a) = part.kind { return a }
+            return nil
+        }
+    }
+
+    var reasoningText: String {
+        parts.compactMap { part -> String? in
+            if case .reasoning(let t) = part.kind { return t }
+            return nil
+        }
+        .joined()
+    }
+
+    var compactionSummary: String? {
+        for part in parts {
+            if case .compaction(let s) = part.kind { return s }
+        }
+        return nil
     }
 
     var toolCalls: [ToolCallInfo] {
@@ -179,6 +253,11 @@ struct ChatSession: Codable, Identifiable, Hashable {
     var mode: AgentMode
     var inputTokens: Int
     var outputTokens: Int
+    var effort: ReasoningEffort?
+    /// SSH host this chat's terminal is attached to.
+    var sshHostID: String?
+    /// Prompt size of the last request, used for the context meter and auto-compaction.
+    var contextTokens: Int?
 
     static func new(id: String = UUID().uuidString, model: ModelRef?) -> ChatSession {
         ChatSession(
@@ -219,4 +298,48 @@ struct PermissionRequest: Identifiable, Hashable {
     let id: String
     let title: String
     let detail: String?
+}
+
+/// How hard the model should think before answering.
+enum ReasoningEffort: String, Codable, CaseIterable, Identifiable, Hashable {
+    case auto, low, medium, high
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .auto: return "Обычное"
+        case .low: return "Немного подумать"
+        case .medium: return "Подумать"
+        case .high: return "Хорошо подумать"
+        }
+    }
+
+    var short: String {
+        switch self {
+        case .auto: return "Авто"
+        case .low: return "Низкое"
+        case .medium: return "Среднее"
+        case .high: return "Высокое"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .auto: return "brain"
+        case .low: return "lightbulb"
+        case .medium: return "lightbulb.max"
+        case .high: return "brain.head.profile"
+        }
+    }
+
+    /// Thinking budget for the Anthropic API.
+    var anthropicBudget: Int? {
+        switch self {
+        case .auto: return nil
+        case .low: return 4_000
+        case .medium: return 12_000
+        case .high: return 32_000
+        }
+    }
 }

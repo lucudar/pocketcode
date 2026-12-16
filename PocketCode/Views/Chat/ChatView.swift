@@ -1,5 +1,7 @@
 import SwiftUI
 import UIKit
+import PhotosUI
+import UniformTypeIdentifiers
 
 struct ChatView: View {
     @ObservedObject var controller: ChatController
@@ -15,16 +17,30 @@ struct ChatView: View {
     @State private var showRename = false
     @State private var renameText = ""
     @State private var creatingRemote = false
+    @State private var attachments: [PendingAttachment] = []
+    @State private var showPhotos = false
+    @State private var photoItems: [PhotosPickerItem] = []
+    @State private var showFiles = false
+    @State private var preview: PreviewTarget?
+    @State private var changesToShow: ChangesBox?
+    @State private var editing: ChatMessage?
+    @State private var rewindTarget: ChatMessage?
+    @State private var showTerminal = false
 
     private var isEmpty: Bool { controller.messages.isEmpty }
+
+    private struct ChangesBox: Identifiable {
+        let id = UUID()
+        let changes: [FileChange]
+    }
 
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 24) {
-                    ForEach(controller.messages) { message in
-                        MessageRow(message: message, fontSize: CGFloat(settings.codeFontSize))
-                            .id(message.id)
+                    ForEach(ChatTurn.build(controller.messages)) { turn in
+                        TurnView(turn: turn, actions: turnActions, fontSize: CGFloat(settings.codeFontSize))
+                            .id(turn.id)
                     }
                     Color.clear.frame(height: 1).id("bottom")
                 }
@@ -34,6 +50,7 @@ struct ChatView: View {
                 .padding(.top, 12)
                 .padding(.bottom, 8)
                 .environment(\.serifText, settings.serifResponses)
+                .environment(\.openURL, OpenURLAction(handler: openLink))
             }
             .scrollDismissesKeyboard(.interactively)
             .defaultScrollAnchor(.bottom)
@@ -81,6 +98,48 @@ struct ChatView: View {
             Button("Сохранить") { controller.rename(renameText) }
             Button("Отмена", role: .cancel) {}
         }
+        .sheet(item: $preview) { target in
+            FilePreviewSheet(target: target)
+        }
+        .sheet(item: $changesToShow) { box in
+            ChangesSheet(changes: box.changes)
+        }
+        .sheet(item: $editing) { message in
+            EditMessageSheet(text: message.plainText) { text in
+                controller.edit(messageID: message.id, text: text)
+            }
+            .presentationDetents([.medium, .large])
+        }
+        .sheet(isPresented: $showTerminal) {
+            TerminalSheet(controller: controller) { shell.showSettings = true }
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
+        .confirmationDialog("Вернуться к этому сообщению?", isPresented: Binding(
+            get: { rewindTarget != nil }, set: { if !$0 { rewindTarget = nil } }
+        ), titleVisibility: .visible) {
+            Button("Вернуться", role: .destructive) {
+                if let target = rewindTarget { controller.rewind(to: target.id) }
+                rewindTarget = nil
+            }
+        } message: {
+            Text("Это сообщение и всё после него будет удалено, а изменения файлов — отменены. Текст вернётся в поле ввода.")
+        }
+        .photosPicker(isPresented: $showPhotos, selection: $photoItems, maxSelectionCount: 6, matching: .images)
+        .onChange(of: photoItems) { _, items in
+            guard !items.isEmpty else { return }
+            photoItems = []
+            Task { await loadPhotos(items) }
+        }
+        .fileImporter(isPresented: $showFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+            addFiles(result)
+        }
+        .onChange(of: controller.restoredDraft) { _, text in
+            guard let text else { return }
+            draft = text
+            controller.restoredDraft = nil
+            inputFocused = true
+        }
         .animation(.snappy, value: controller.permission)
         .animation(.snappy, value: controller.errorBanner)
         .animation(.easeOut(duration: 0.2), value: isEmpty)
@@ -118,6 +177,16 @@ struct ChatView: View {
                         Haptics.success()
                     } label: {
                         Label("Скопировать чат", systemImage: "doc.on.doc")
+                    }
+                    if controller.supportsCompaction {
+                        Section(contextSummary) {
+                            Button {
+                                controller.compact()
+                            } label: {
+                                Label("Сжать контекст", systemImage: "arrow.down.right.and.arrow.up.left")
+                            }
+                            .disabled(controller.isRunning)
+                        }
                     }
                     if let usage = controller.usageLabel {
                         Section("Токены") { Text(usage) }
@@ -192,15 +261,24 @@ struct ChatView: View {
                     inputFocused = true
                 }
             }
+            if controller.isCompacting {
+                Label("Сжимаю контекст…", systemImage: "arrow.down.right.and.arrow.up.left")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .modifier(Shimmer(active: true))
+            }
             Composer(
                 text: $draft,
                 focused: $inputFocused,
                 isRunning: controller.isRunning,
-                mode: controller.mode,
+                attachments: attachments,
                 modelLabel: controller.modelLabel,
-                contextChip: contextChip,
                 menu: { composerMenu },
-                onMode: { controller.setMode($0) },
+                chips: { composerChips },
+                trailing: { contextGauge },
+                onRemoveAttachment: { item in
+                    withAnimation(.snappy) { attachments.removeAll { $0.id == item.id } }
+                },
                 onModel: { showModelPicker = true },
                 onSend: send,
                 onStop: {
@@ -219,21 +297,100 @@ struct ChatView: View {
         )
     }
 
-    private var contextChip: ComposerChip? {
+    // MARK: Composer pieces
+
+    @ViewBuilder
+    private var composerChips: some View {
+        if controller.mode == .plan {
+            ChipButton(icon: "map", text: "План", tint: .blue) {
+                controller.setMode(.build)
+                Haptics.selection()
+            }
+        }
+        if controller.supportsEffort && controller.effort != .auto {
+            Menu {
+                effortPicker
+            } label: {
+                ChipLabel(icon: controller.effort.icon, text: controller.effort.short, tint: accent)
+            }
+        }
+        if let host = controller.sshHost {
+            ChipButton(icon: "terminal", text: host.name, tint: .purple) {
+                showTerminal = true
+            }
+        }
         if let server = controller.contextServer {
-            return ComposerChip(icon: "desktopcomputer", text: server.name)
+            ChipLabel(icon: "desktopcomputer", text: server.name, tint: nil)
+        } else if let project = controller.contextProject, !project.isGeneral {
+            ChipLabel(icon: "folder", text: project.name, tint: nil)
         }
-        if let project = controller.contextProject, !project.isGeneral {
-            return ComposerChip(icon: "folder", text: project.name)
+    }
+
+    @ViewBuilder
+    private var contextGauge: some View {
+        if controller.supportsCompaction && controller.contextTokens > 0 && controller.contextWindow > 0 {
+            Menu {
+                Section(contextSummary) {
+                    Button {
+                        controller.compact()
+                    } label: {
+                        Label("Сжать контекст", systemImage: "arrow.down.right.and.arrow.up.left")
+                    }
+                    .disabled(controller.isRunning)
+                }
+            } label: {
+                ContextRing(fraction: Double(controller.contextTokens) / Double(controller.contextWindow))
+                    .frame(width: 28, height: 34)
+                    .contentShape(Rectangle())
+            }
         }
-        return nil
+    }
+
+    private var contextSummary: String {
+        let window = max(1, controller.contextWindow)
+        let percent = Int(Double(controller.contextTokens) / Double(window) * 100)
+        return "Контекст: \(Fmt.tokens(controller.contextTokens)) из \(Fmt.tokens(window)) (\(percent)%)"
+    }
+
+    private var effortPicker: some View {
+        Picker("Размышление", selection: Binding(get: { controller.effort }, set: { controller.setEffort($0) })) {
+            ForEach(ReasoningEffort.allCases) { effort in
+                Label(effort.title, systemImage: effort.icon).tag(effort)
+            }
+        }
     }
 
     @ViewBuilder
     private var composerMenu: some View {
+        Section {
+            Button {
+                showPhotos = true
+            } label: {
+                Label("Фото", systemImage: "photo.on.rectangle")
+            }
+            Button {
+                showFiles = true
+            } label: {
+                Label("Файлы", systemImage: "paperclip")
+            }
+        }
         Picker("Режим", selection: Binding(get: { controller.mode }, set: { controller.setMode($0) })) {
             ForEach(AgentMode.allCases) { mode in
                 Label("\(mode.title) — \(mode.subtitle)", systemImage: mode.icon).tag(mode)
+            }
+        }
+        if controller.supportsEffort {
+            Menu {
+                effortPicker
+            } label: {
+                Label("Размышление: \(controller.effort.short)", systemImage: "brain")
+            }
+        }
+        if controller.supportsTerminal {
+            Button {
+                showTerminal = true
+            } label: {
+                Label(controller.sshHost.map { "Терминал: \($0.name)" } ?? "Терминал (SSH)", systemImage: "terminal")
             }
         }
         if let project = controller.contextProject {
@@ -280,10 +437,102 @@ struct ChatView: View {
 
     private func send() {
         let text = draft
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty else { return }
         draft = ""
+        let files = attachments
+        attachments = []
         Haptics.tap()
-        controller.send(text)
+        controller.send(text, attachments: files)
+    }
+
+    // MARK: Attachments
+
+    private func loadPhotos(_ items: [PhotosPickerItem]) async {
+        for item in items {
+            guard let data = try? await item.loadTransferable(type: Data.self),
+                  let image = UIImage(data: data),
+                  let pending = PendingAttachment.image(image) else {
+                controller.errorBanner = "Не удалось загрузить фото"
+                continue
+            }
+            withAnimation(.snappy) { attachments.append(pending) }
+        }
+    }
+
+    private func addFiles(_ result: Result<[URL], Error>) {
+        switch result {
+        case .success(let urls):
+            for url in urls {
+                do {
+                    let pending = try PendingAttachment.file(at: url)
+                    withAnimation(.snappy) { attachments.append(pending) }
+                } catch {
+                    controller.errorBanner = (error as? LLMError)?.message ?? "Не удалось прочитать «\(url.lastPathComponent)»"
+                }
+            }
+        case .failure(let error):
+            controller.errorBanner = error.localizedDescription
+        }
+    }
+
+    // MARK: Turn actions & links
+
+    private var turnActions: TurnActions {
+        TurnActions(
+            canEdit: controller.supportsEditing,
+            isRunning: controller.isRunning,
+            root: controller.workspaceRoot,
+            onEdit: { editing = $0 },
+            onRetry: { controller.retry(from: $0.id) },
+            onRewind: { rewindTarget = $0 },
+            onRevert: { controller.revertTurn($0.id) },
+            onOpenPath: { openPath($0) },
+            onShowChanges: { changesToShow = ChangesBox(changes: $0) }
+        )
+    }
+
+    private func openLink(_ url: URL) -> OpenURLAction.Result {
+        let scheme = url.scheme?.lowercased()
+        if scheme == nil || scheme == "file" {
+            let raw = scheme == "file" ? url.path : (url.path.isEmpty ? url.absoluteString : url.path)
+            openPath(raw.removingPercentEncoding ?? raw)
+            return .handled
+        }
+        return .systemAction
+    }
+
+    /// Opens a file mentioned in the chat: inside the app for local projects, via the file browser for remote ones.
+    private func openPath(_ rawPath: String) {
+        var path = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let hash = path.firstIndex(of: "#") { path = String(path[..<hash]) }
+        // "file.swift:42" → "file.swift"
+        if let colon = path.lastIndex(of: ":"), path[path.index(after: colon)...].allSatisfy(\.isNumber) {
+            path = String(path[..<colon])
+        }
+        while path.hasPrefix("./") { path.removeFirst(2) }
+        guard !path.isEmpty else { return }
+
+        if let server = controller.contextServer {
+            router.push(.remoteFile(server, path))
+            return
+        }
+        guard let root = controller.workspaceRoot else { return }
+        let tools = WorkspaceTools(root: root)
+        let relative = path.hasPrefix(root.path) ? String(path.dropFirst(root.path.count)) : path
+        guard let url = try? tools.resolve(relative.hasPrefix("/") ? String(relative.dropFirst()) : relative),
+              FileManager.default.fileExists(atPath: url.path) else {
+            controller.errorBanner = "Файл «\(path)» не найден в проекте"
+            Haptics.error()
+            return
+        }
+        var isDir: ObjCBool = false
+        FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir)
+        if isDir.boolValue, let project = controller.contextProject {
+            router.push(.files(project, url))
+        } else {
+            preview = PreviewTarget(url: url, root: root)
+        }
+        Haptics.selection()
     }
 }
 
@@ -389,20 +638,46 @@ struct SuggestionChips: View {
 
 // MARK: - Composer
 
-struct ComposerChip {
+struct ChipLabel: View {
     let icon: String
     let text: String
+    let tint: Color?
+
+    var body: some View {
+        Label(text, systemImage: icon)
+            .font(.footnote.weight(tint == nil ? .regular : .medium))
+            .foregroundStyle(tint ?? Color.secondary)
+            .lineLimit(1)
+            .padding(.horizontal, 10)
+            .frame(height: 34)
+            .background((tint ?? Color.secondary).opacity(tint == nil ? 0.1 : 0.12), in: Capsule())
+    }
 }
 
-struct Composer<MenuContent: View>: View {
+struct ChipButton: View {
+    let icon: String
+    let text: String
+    let tint: Color?
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            ChipLabel(icon: icon, text: text, tint: tint)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+struct Composer<MenuContent: View, Chips: View, Trailing: View>: View {
     @Binding var text: String
     var focused: FocusState<Bool>.Binding
     let isRunning: Bool
-    let mode: AgentMode
+    let attachments: [PendingAttachment]
     let modelLabel: String
-    let contextChip: ComposerChip?
     @ViewBuilder let menu: () -> MenuContent
-    let onMode: (AgentMode) -> Void
+    @ViewBuilder let chips: () -> Chips
+    @ViewBuilder let trailing: () -> Trailing
+    let onRemoveAttachment: (PendingAttachment) -> Void
     let onModel: () -> Void
     let onSend: () -> Void
     let onStop: () -> Void
@@ -410,17 +685,51 @@ struct Composer<MenuContent: View>: View {
     @Environment(\.accent) private var accent
 
     private var canSend: Bool {
-        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            if !attachments.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(attachments) { item in
+                            ZStack(alignment: .topTrailing) {
+                                if let thumb = item.thumbnail {
+                                    Image(uiImage: thumb)
+                                        .resizable()
+                                        .scaledToFill()
+                                        .frame(width: 64, height: 64)
+                                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                } else {
+                                    FileChip(name: item.name, detail: Fmt.bytes(item.data.count))
+                                        .frame(height: 64)
+                                }
+                                Button {
+                                    onRemoveAttachment(item)
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .font(.system(size: 18))
+                                        .symbolRenderingMode(.palette)
+                                        .foregroundStyle(.white, .black.opacity(0.6))
+                                }
+                                .buttonStyle(.plain)
+                                .offset(x: 5, y: -5)
+                            }
+                            .transition(.scale.combined(with: .opacity))
+                        }
+                    }
+                    .padding(.top, 6)
+                    .padding(.horizontal, 4)
+                }
+            }
+
             TextField("Сообщение", text: $text, axis: .vertical)
                 .lineLimit(1...8)
                 .focused(focused)
                 .font(.body)
                 .padding(.horizontal, 6)
-                .padding(.top, 6)
+                .padding(.top, attachments.isEmpty ? 6 : 0)
 
             HStack(spacing: 8) {
                 Menu {
@@ -434,34 +743,14 @@ struct Composer<MenuContent: View>: View {
                         .contentShape(Circle())
                 }
 
-                if mode == .plan {
-                    Button {
-                        onMode(.build)
-                        Haptics.selection()
-                    } label: {
-                        Label("План", systemImage: "map")
-                            .font(.footnote.weight(.medium))
-                            .foregroundStyle(.blue)
-                            .padding(.horizontal, 10)
-                            .frame(height: 34)
-                            .background(Color.blue.opacity(0.12), in: Capsule())
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        chips()
                     }
-                    .buttonStyle(.plain)
-                    .transition(.scale.combined(with: .opacity))
                 }
+                .scrollBounceBehavior(.basedOnSize)
 
-                if let chip = contextChip {
-                    Label(chip.text, systemImage: chip.icon)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .padding(.horizontal, 10)
-                        .frame(height: 34)
-                        .background(Color.subtleFill, in: Capsule())
-                        .layoutPriority(-1)
-                }
-
-                Spacer(minLength: 4)
+                trailing()
 
                 Button(action: onModel) {
                     HStack(spacing: 3) {
@@ -472,9 +761,10 @@ struct Composer<MenuContent: View>: View {
                     }
                     .font(.footnote.weight(.medium))
                     .foregroundStyle(.secondary)
-                    .frame(maxWidth: 150, alignment: .trailing)
+                    .frame(maxWidth: 120, alignment: .trailing)
                 }
                 .buttonStyle(.plain)
+                .layoutPriority(1)
 
                 Button {
                     if isRunning { onStop() } else { onSend() }
@@ -493,7 +783,6 @@ struct Composer<MenuContent: View>: View {
                 .animation(.snappy, value: isRunning)
                 .animation(.snappy, value: canSend)
             }
-            .animation(.snappy, value: mode)
         }
         .padding(10)
         .background(Color.surface, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
@@ -502,6 +791,7 @@ struct Composer<MenuContent: View>: View {
                 .stroke(Color.hairline, lineWidth: 1)
         )
         .shadow(color: .black.opacity(0.06), radius: 14, y: 4)
+        .animation(.snappy, value: attachments)
     }
 }
 

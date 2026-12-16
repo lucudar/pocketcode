@@ -39,18 +39,21 @@ final class RemoteChatModel: ChatController {
         eventTask = nil
     }
 
-    override func send(_ text: String) {
+    override func send(_ text: String, attachments: [PendingAttachment]) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !isRunning else { return }
+        guard !trimmed.isEmpty || !attachments.isEmpty, !isRunning else { return }
         errorBanner = nil
-        messages.append(ChatMessage(id: "local-\(UUID().uuidString)", role: .user, parts: [ChatPart(kind: .text(trimmed))]))
+        var localParts: [ChatPart] = attachments.map { ChatPart(kind: .file($0.name)) }
+        if !trimmed.isEmpty { localParts.append(ChatPart(kind: .text(trimmed))) }
+        messages.append(ChatMessage(id: "local-\(UUID().uuidString)", role: .user, parts: localParts))
+        let files = attachments.map { OpenCodeAPI.FilePart(name: $0.name, mime: $0.mime, data: $0.data) }
         isRunning = true
         let model = self.model
         let agent = mode.rawValue
         sendTask = Task { [weak self] in
             guard let self else { return }
             do {
-                try await self.api.prompt(self.sessionID, text: trimmed, model: model, agent: agent)
+                try await self.api.prompt(self.sessionID, text: trimmed, files: files, model: model, agent: agent)
             } catch {
                 if !Task.isCancelled {
                     self.errorBanner = (error as? LLMError)?.message ?? error.localizedDescription

@@ -77,7 +77,35 @@ enum MDBlock: Hashable {
 enum MarkdownParser {
     static func inline(_ s: String) -> AttributedString {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        return (try? AttributedString(markdown: s, options: options)) ?? AttributedString(s)
+        guard var result = try? AttributedString(markdown: s, options: options) else { return AttributedString(s) }
+        // `src/app.js` in inline code becomes a tappable link to the file.
+        for run in result.runs where run.link == nil {
+            guard let intent = run.inlinePresentationIntent, intent.contains(.code) else { continue }
+            let text = String(result[run.range].characters)
+            if let url = fileLink(text) {
+                result[run.range].link = url
+            }
+        }
+        return result
+    }
+
+    private static let pathRegex = try? NSRegularExpression(pattern: "^[A-Za-z0-9_./@+-]+\\.[A-Za-z0-9]{1,8}$")
+
+    static func fileLink(_ text: String) -> URL? {
+        guard text.count <= 160, !text.contains("://"), !text.hasPrefix("."),
+              text.contains("/") || text.split(separator: ".").count == 2,
+              let regex = pathRegex,
+              regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil,
+              let first = text.first, !first.isNumber else { return nil }
+        let ext = (text as NSString).pathExtension.lowercased()
+        // Avoid turning things like `obj.method` or `v1.2` into links.
+        let known: Set<String> = ["html", "htm", "css", "js", "mjs", "ts", "tsx", "jsx", "json", "md", "txt", "py", "swift",
+                                  "go", "rs", "rb", "php", "java", "kt", "c", "h", "cpp", "hpp", "cs", "sh", "yml", "yaml",
+                                  "toml", "xml", "svg", "png", "jpg", "jpeg", "gif", "webp", "pdf", "csv", "sql", "vue",
+                                  "svelte", "scss", "sass", "lua", "dart", "ini", "conf", "env", "lock", "gradle", "m", "mm"]
+        guard known.contains(ext) else { return nil }
+        guard let encoded = text.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) else { return nil }
+        return URL(string: encoded)
     }
 
     private static let orderedRegex = try? NSRegularExpression(pattern: "^(\\d+)[.)]\\s+(.*)$")

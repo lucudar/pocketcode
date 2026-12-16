@@ -13,7 +13,7 @@ struct AnthropicClient: LLMClient {
         var json: String
     }
 
-    func stream(system: String, messages: [LLMMessage], tools: [LLMToolSpec]) -> AsyncThrowingStream<LLMEvent, Error> {
+    func stream(system: String, messages: [LLMMessage], tools: [LLMToolSpec], options: LLMOptions) -> AsyncThrowingStream<LLMEvent, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
@@ -30,9 +30,13 @@ struct AnthropicClient: LLMClient {
                         "model": model,
                         "max_tokens": 16384,
                         "stream": true,
-                        "system": system,
+                        "system": [["type": "text", "text": system, "cache_control": ["type": "ephemeral"]]],
                         "messages": Self.buildMessages(messages),
                     ]
+                    if let budget = options.effort.anthropicBudget {
+                        body["thinking"] = ["type": "enabled", "budget_tokens": budget]
+                        body["max_tokens"] = budget + 16384
+                    }
                     if !tools.isEmpty {
                         body["tools"] = tools.map { t -> [String: Any] in
                             ["name": t.name, "description": t.description, "input_schema": t.parameters]
@@ -78,6 +82,8 @@ struct AnthropicClient: LLMClient {
                                 if let t = delta?["text"]?.string { continuation.yield(.text(t)) }
                             case "thinking_delta":
                                 if let t = delta?["thinking"]?.string { continuation.yield(.reasoning(t)) }
+                            case "signature_delta":
+                                if let sig = delta?["signature"]?.string { continuation.yield(.reasoningSignature(sig)) }
                             case "input_json_delta":
                                 if var b = blocks[idx] {
                                     b.json += delta?["partial_json"]?.string ?? ""
@@ -133,15 +139,26 @@ struct AnthropicClient: LLMClient {
                     "is_error": m.isError,
                 ])
             case .user:
+                var blocks: [[String: Any]] = m.images.map { img in
+                    ["type": "image", "source": ["type": "base64", "media_type": img.mime, "data": img.base64]]
+                }
+                if !m.text.isEmpty || blocks.isEmpty { blocks.append(["type": "text", "text": m.text.isEmpty ? "(вложение)" : m.text]) }
                 if pendingResults.isEmpty {
-                    out.append(["role": "user", "content": m.text])
+                    if m.images.isEmpty {
+                        out.append(["role": "user", "content": m.text])
+                    } else {
+                        out.append(["role": "user", "content": blocks])
+                    }
                 } else {
-                    pendingResults.append(["type": "text", "text": m.text])
+                    pendingResults.append(contentsOf: blocks)
                     flushResults()
                 }
             case .assistant:
                 flushResults()
                 var blocks: [[String: Any]] = []
+                if let r = m.reasoning, let sig = m.reasoningSignature, !r.isEmpty, !sig.isEmpty {
+                    blocks.append(["type": "thinking", "thinking": r, "signature": sig])
+                }
                 let text = m.text.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !text.isEmpty {
                     blocks.append(["type": "text", "text": text])

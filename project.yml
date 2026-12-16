@@ -10,12 +10,19 @@ settings:
     SWIFT_STRICT_CONCURRENCY: minimal
     MARKETING_VERSION: "1.0.0"
     CURRENT_PROJECT_VERSION: "1"
+packages:
+  # SSH client for the VPS terminal. Pinned: 0.12.1 switched to a third-party fork of swift-nio-ssh.
+  Citadel:
+    url: https://github.com/orlandos-nl/Citadel
+    exactVersion: 0.12.0
 targets:
   PocketCode:
     type: application
     platform: iOS
     sources:
       - path: PocketCode
+    dependencies:
+      - package: Citadel
     info:
       path: PocketCode/Info.plist
       properties:

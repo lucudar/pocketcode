@@ -106,3 +106,17 @@ enum JSONValue: Codable, Hashable {
         return String(data: data, encoding: .utf8) ?? ""
     }
 }
+
+extension JSONValue {
+    /// Foundation representation for JSONSerialization (e.g. a tool's input schema).
+    var anyValue: Any {
+        switch self {
+        case .string(let s): return s
+        case .number(let n): return n
+        case .bool(let b): return b
+        case .object(let o): return o.mapValues { $0.anyValue }
+        case .array(let a): return a.map { $0.anyValue }
+        case .null: return NSNull()
+        }
+    }
+}

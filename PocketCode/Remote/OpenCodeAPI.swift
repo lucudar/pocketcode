@@ -119,9 +119,20 @@ final class OpenCodeAPI {
     }
 
     /// Sends a prompt. The server responds once the assistant finishes, so this can take minutes.
-    func prompt(_ sessionID: String, text: String, model: ModelRef?, agent: String) async throws {
+    struct FilePart {
+        var name: String
+        var mime: String
+        var data: Data
+    }
+
+    func prompt(_ sessionID: String, text: String, files: [FilePart] = [], model: ModelRef?, agent: String) async throws {
+        var parts: [[String: Any]] = files.map {
+            ["type": "file", "mime": $0.mime, "filename": $0.name,
+             "url": "data:\($0.mime);base64,\($0.data.base64EncodedString())"]
+        }
+        if !text.isEmpty { parts.append(["type": "text", "text": text]) }
         var body: [String: Any] = [
-            "parts": [["type": "text", "text": text]],
+            "parts": parts,
             "agent": agent,
         ]
         if let model {

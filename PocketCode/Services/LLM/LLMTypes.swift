@@ -6,6 +6,11 @@ struct LLMToolCall {
     var arguments: String
 }
 
+struct LLMImage {
+    var mime: String
+    var base64: String
+}
+
 struct LLMMessage {
     enum Role { case user, assistant, tool }
 
@@ -14,6 +19,10 @@ struct LLMMessage {
     var toolCalls: [LLMToolCall] = []
     var toolCallID: String? = nil
     var isError: Bool = false
+    var images: [LLMImage] = []
+    /// Thinking text and its signature, replayed to Anthropic when continuing a tool loop.
+    var reasoning: String? = nil
+    var reasoningSignature: String? = nil
 }
 
 struct LLMToolSpec {
@@ -22,9 +31,14 @@ struct LLMToolSpec {
     let parameters: [String: Any]
 }
 
+struct LLMOptions {
+    var effort: ReasoningEffort = .auto
+}
+
 enum LLMEvent {
     case text(String)
     case reasoning(String)
+    case reasoningSignature(String)
     case toolCall(LLMToolCall)
     case usage(input: Int, output: Int)
     case finished(String?)
@@ -36,7 +50,109 @@ struct LLMError: LocalizedError {
 }
 
 protocol LLMClient {
-    func stream(system: String, messages: [LLMMessage], tools: [LLMToolSpec]) -> AsyncThrowingStream<LLMEvent, Error>
+    func stream(system: String, messages: [LLMMessage], tools: [LLMToolSpec], options: LLMOptions) -> AsyncThrowingStream<LLMEvent, Error>
+}
+
+extension LLMClient {
+    func stream(system: String, messages: [LLMMessage], tools: [LLMToolSpec]) -> AsyncThrowingStream<LLMEvent, Error> {
+        stream(system: system, messages: messages, tools: tools, options: LLMOptions())
+    }
+
+    /// Runs a single request without tools and returns the full text (used for summaries).
+    func complete(system: String, messages: [LLMMessage]) async throws -> String {
+        var parser = ThinkTagParser()
+        var text = ""
+        for try await event in stream(system: system, messages: messages, tools: []) {
+            if case .text(let t) = event {
+                for piece in parser.feed(t) {
+                    if case .text(let s) = piece { text += s }
+                }
+            }
+        }
+        for piece in parser.flush() {
+            if case .text(let s) = piece { text += s }
+        }
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+/// Splits streamed text into answer and thinking for models that wrap their reasoning
+/// in <think>…</think> or <thinking>…</thinking> instead of a separate field.
+struct ThinkTagParser {
+    enum Piece { case text(String), reasoning(String) }
+
+    private var buffer = ""
+    private var inside = false
+    private var sawContent = false
+    private static let openTags = ["<think>", "<thinking>"]
+    private static let closeTags = ["</think>", "</thinking>"]
+
+    mutating func feed(_ chunk: String) -> [Piece] {
+        buffer += chunk
+        var out: [Piece] = []
+        while true {
+            let tags = inside ? Self.closeTags : Self.openTags
+            if let (range, _) = Self.firstMatch(in: buffer, tags: tags) {
+                let before = String(buffer[buffer.startIndex..<range.lowerBound])
+                emit(before, into: &out)
+                buffer = String(buffer[range.upperBound...])
+                inside.toggle()
+                continue
+            }
+            // Keep a possible partial tag at the end for the next chunk.
+            let keep = Self.partialSuffixLength(buffer, tags: tags)
+            let cut = buffer.index(buffer.endIndex, offsetBy: -keep)
+            emit(String(buffer[buffer.startIndex..<cut]), into: &out)
+            buffer = String(buffer[cut...])
+            return out
+        }
+    }
+
+    mutating func flush() -> [Piece] {
+        var out: [Piece] = []
+        emit(buffer, into: &out)
+        buffer = ""
+        return out
+    }
+
+    private mutating func emit(_ s: String, into out: inout [Piece]) {
+        guard !s.isEmpty else { return }
+        if inside {
+            out.append(.reasoning(s))
+        } else {
+            // Drop the blank lines models put right after </think>.
+            var t = s
+            if !sawContent {
+                t = String(t.drop(while: { $0 == "\n" || $0 == " " }))
+                if t.isEmpty { return }
+            }
+            sawContent = true
+            out.append(.text(t))
+        }
+    }
+
+    private static func firstMatch(in s: String, tags: [String]) -> (Range<String.Index>, String)? {
+        var best: (Range<String.Index>, String)?
+        for tag in tags {
+            if let r = s.range(of: tag, options: .caseInsensitive) {
+                if best == nil || r.lowerBound < best!.0.lowerBound { best = (r, tag) }
+            }
+        }
+        return best
+    }
+
+    private static func partialSuffixLength(_ s: String, tags: [String]) -> Int {
+        var longest = 0
+        let lower = s.lowercased()
+        for tag in tags {
+            var n = min(tag.count - 1, lower.count)
+            while n > longest {
+                if lower.hasSuffix(String(tag.prefix(n))) { longest = n; break }
+                n -= 1
+            }
+        }
+        return longest
+    }
 }
 
 enum LLMFactory {

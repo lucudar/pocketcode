@@ -4,6 +4,7 @@ struct ToolResult {
     var output: String
     var isError: Bool
     var title: String?
+    var changes: [FileChange] = []
 }
 
 private struct ToolFailure: LocalizedError {
@@ -295,11 +296,60 @@ final class WorkspaceTools {
         let url = try resolve(try required(args, "filePath"))
         let content = args["content"]?.string ?? ""
         let existed = fm.fileExists(atPath: url.path)
+        guard !isDirectory(url) else { throw ToolFailure("Это папка: \(relative(url))") }
+        let snap = try snapshot(url)
         try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try content.write(to: url, atomically: true, encoding: .utf8)
         let lines = content.components(separatedBy: "\n").count
         let verb = existed ? "Перезаписан" : "Создан"
-        return ToolResult(output: "\(verb) файл \(relative(url)) (\(lines) строк)", isError: false, title: relative(url))
+        let change = FileChange.make(path: relative(url), before: snap.text, after: content,
+                                     existedBefore: existed, existsAfter: true, backupPath: snap.backup)
+        return ToolResult(output: "\(verb) файл \(relative(url)) (\(lines) строк)", isError: false, title: relative(url), changes: [change])
+    }
+
+    // MARK: - Undo support
+
+    private var trashDir: URL { root.appendingPathComponent(".pocketcode/trash", isDirectory: true) }
+
+    /// Captures a file's current state before it is changed: its text when it is a reasonably
+    /// small text file, otherwise a copy in .pocketcode/trash so undo can bring it back.
+    private func snapshot(_ url: URL) throws -> (text: String?, backup: String?) {
+        guard fm.fileExists(atPath: url.path) else { return (nil, nil) }
+        if !isDirectory(url), let data = try? Data(contentsOf: url), data.count <= 1_000_000,
+           !data.prefix(8000).contains(0), let text = String(data: data, encoding: .utf8) {
+            return (text, nil)
+        }
+        let dest = trashDir.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: dest, withIntermediateDirectories: true)
+        let copy = dest.appendingPathComponent(url.lastPathComponent)
+        try fm.copyItem(at: url, to: copy)
+        return (nil, relative(copy))
+    }
+
+    /// Puts a file back the way it was before `change`.
+    func revert(_ change: FileChange) throws {
+        let url = try resolve(change.path)
+        if let from = change.movedFrom {
+            let src = try resolve(from)
+            guard fm.fileExists(atPath: url.path), !fm.fileExists(atPath: src.path) else { return }
+            try fm.createDirectory(at: src.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try fm.moveItem(at: url, to: src)
+            return
+        }
+        if let backup = change.backupPath {
+            let copy = try resolve(backup)
+            guard fm.fileExists(atPath: copy.path) else { throw ToolFailure("Резервная копия не найдена") }
+            if fm.fileExists(atPath: url.path) { try fm.removeItem(at: url) }
+            try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try fm.copyItem(at: copy, to: url)
+            return
+        }
+        if change.existedBefore {
+            try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try (change.before ?? "").write(to: url, atomically: true, encoding: .utf8)
+        } else if fm.fileExists(atPath: url.path) {
+            try fm.removeItem(at: url)
+        }
     }
 
     private func edit(_ args: JSONValue) throws -> ToolResult {
@@ -314,10 +364,12 @@ final class WorkspaceTools {
             }
             try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try newString.write(to: url, atomically: true, encoding: .utf8)
-            return ToolResult(output: "Создан файл \(relative(url))", isError: false, title: relative(url))
+            let change = FileChange.make(path: relative(url), before: nil, after: newString, existedBefore: false, existsAfter: true)
+            return ToolResult(output: "Создан файл \(relative(url))", isError: false, title: relative(url), changes: [change])
         }
 
         var text = try readText(url)
+        let original = text
         var old = oldString
         var new = newString
         var count = text.components(separatedBy: old).count - 1
@@ -340,7 +392,8 @@ final class WorkspaceTools {
         }
         try text.write(to: url, atomically: true, encoding: .utf8)
         let suffix = replaceAll && count > 1 ? " (\(count) замен)" : ""
-        return ToolResult(output: "Файл \(relative(url)) изменён\(suffix)", isError: false, title: relative(url))
+        let change = FileChange.make(path: relative(url), before: original, after: text, existedBefore: true, existsAfter: true)
+        return ToolResult(output: "Файл \(relative(url)) изменён\(suffix)", isError: false, title: relative(url), changes: [change])
     }
 
     // MARK: - glob / grep
@@ -471,8 +524,11 @@ final class WorkspaceTools {
         let url = try resolve(try required(args, "path"))
         guard url.path != rootPath else { throw ToolFailure("Нельзя удалить корень проекта") }
         guard fm.fileExists(atPath: url.path) else { throw ToolFailure("Не найдено: \(relative(url))") }
+        let snap = try snapshot(url)
         try fm.removeItem(at: url)
-        return ToolResult(output: "Удалено: \(relative(url))", isError: false, title: relative(url))
+        let change = FileChange.make(path: relative(url), before: snap.text, after: nil,
+                                     existedBefore: true, existsAfter: false, backupPath: snap.backup)
+        return ToolResult(output: "Удалено: \(relative(url))", isError: false, title: relative(url), changes: [change])
     }
 
     private func move(_ args: JSONValue) throws -> ToolResult {
@@ -482,7 +538,9 @@ final class WorkspaceTools {
         guard !fm.fileExists(atPath: dst.path) else { throw ToolFailure("Уже существует: \(relative(dst))") }
         try fm.createDirectory(at: dst.deletingLastPathComponent(), withIntermediateDirectories: true)
         try fm.moveItem(at: src, to: dst)
-        return ToolResult(output: "\(relative(src)) → \(relative(dst))", isError: false, title: relative(dst))
+        let change = FileChange(path: relative(dst), before: nil, after: nil, existedBefore: false, existsAfter: true,
+                                added: 0, removed: 0, movedFrom: relative(src))
+        return ToolResult(output: "\(relative(src)) → \(relative(dst))", isError: false, title: relative(dst), changes: [change])
     }
 
     // MARK: - webfetch

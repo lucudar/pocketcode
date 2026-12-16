@@ -148,8 +148,10 @@ struct ToolStyle {
         case "delete": return ToolStyle(icon: "trash", color: .red, label: "Удаление")
         case "move": return ToolStyle(icon: "arrow.right.doc.on.clipboard", color: .mint, label: "Перемещение")
         case "todowrite", "todoread": return ToolStyle(icon: "checklist", color: .pink, label: "Задачи")
-        case "task": return ToolStyle(icon: "person.2", color: .cyan, label: "Субагент")
-        default: return ToolStyle(icon: "wrench.and.screwdriver", color: .gray, label: name)
+        case "task": return ToolStyle(icon: "person.2", color: .cyan, label: "Агент")
+        default:
+            if name.hasPrefix("mcp__") { return ToolStyle(icon: "puzzlepiece.extension", color: .gray, label: "MCP") }
+            return ToolStyle(icon: "wrench.and.screwdriver", color: .gray, label: name)
         }
     }
 }
@@ -244,6 +246,10 @@ enum Fmt {
         if n >= 1_000_000 { return String(format: "%.1fM", Double(n) / 1_000_000) }
         if n >= 1000 { return String(format: "%.1fK", Double(n) / 1000) }
         return "\(n)"
+    }
+
+    static func bytes(_ n: Int) -> String {
+        ByteCountFormatter.string(fromByteCount: Int64(n), countStyle: .file)
     }
 
     static func plural(_ n: Int, _ one: String, _ few: String, _ many: String) -> String {

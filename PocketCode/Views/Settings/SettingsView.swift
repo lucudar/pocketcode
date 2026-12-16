@@ -5,10 +5,11 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accent) private var accent
 
-    @State private var showPresets = false
     @State private var showModelPicker = false
     @State private var editingServer: ServerConfig?
     @State private var newProvider: ProviderConfig?
+    @State private var editingMCP: MCPServerConfig?
+    @State private var editingSSH: SSHHostConfig?
 
     var body: some View {
         NavigationStack {
@@ -37,13 +38,13 @@ struct SettingsView: View {
                     .onDelete { offsets in
                         for i in offsets { settings.deleteProvider(settings.providers[i].id) }
                     }
-                    Button { showPresets = true } label: {
+                    Button { newProvider = ProviderConfig.custom() } label: {
                         Label("Добавить провайдера", systemImage: "plus.circle.fill")
                     }
                 } header: {
-                    Text("Провайдеры моделей")
+                    Text("Провайдеры")
                 } footer: {
-                    Text("Ключи хранятся в Связке ключей iOS и отправляются только выбранному провайдеру.")
+                    Text("Любой сервис с OpenAI-совместимым или Anthropic API: укажите адрес и ключ, затем загрузите все модели одной кнопкой. Ключи хранятся в Связке ключей iOS.")
                 }
 
                 Section("Компьютеры с opencode") {
@@ -67,29 +68,87 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    Stepper(value: $settings.maxSteps, in: 5...200, step: 5) {
-                        HStack {
-                            Label("Лимит шагов", systemImage: "figure.walk")
-                            Spacer()
-                            Text("\(settings.maxSteps)")
-                                .foregroundStyle(.secondary)
-                                .monospacedDigit()
+                    Picker(selection: $settings.defaultEffort) {
+                        ForEach(ReasoningEffort.allCases) { Text($0.title).tag($0) }
+                    } label: {
+                        Label("Размышление", systemImage: "brain")
+                    }
+                    Picker(selection: $settings.contextWindow) {
+                        ForEach([32_000, 64_000, 128_000, 200_000, 400_000, 1_000_000], id: \.self) { n in
+                            Text(Fmt.tokens(n).replacingOccurrences(of: ".0", with: "")).tag(n)
                         }
+                    } label: {
+                        Label("Окно контекста", systemImage: "rectangle.stack")
+                    }
+                    Toggle(isOn: $settings.autoCompact) {
+                        Label("Автосжатие контекста", systemImage: "arrow.down.right.and.arrow.up.left")
                     }
                     NavigationLink {
                         InstructionsEditor(text: $settings.customInstructions)
                     } label: {
                         HStack {
-                            Label("Свои инструкции", systemImage: "text.quote")
+                            Label("Системный промпт", systemImage: "text.quote")
                             Spacer()
-                            Text(settings.customInstructions.isEmpty ? "Нет" : "Заданы")
+                            Text(settings.customInstructions.isEmpty ? "Нет" : "Задан")
                                 .foregroundStyle(.secondary)
                         }
                     }
                 } header: {
                     Text("Агент")
                 } footer: {
-                    Text("Сколько вызовов инструментов агент может сделать за один ответ. Инструкции добавляются к системному промпту, как AGENTS.md.")
+                    Text("Агент работает без лимита шагов, пока не закончит задачу. Когда разговор займёт 80% окна контекста, он сам сожмёт историю в сводку. Системный промпт добавляется к каждому чату, как AGENTS.md.")
+                }
+
+                Section {
+                    ForEach(settings.sshHosts) { host in
+                        Button { editingSSH = host } label: {
+                            HStack(spacing: 12) {
+                                IconTile(symbol: "server.rack", color: .purple, size: 30)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(host.name).foregroundStyle(.primary)
+                                    Text(host.address).font(.caption.monospaced()).foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+                    .onDelete { offsets in
+                        for i in offsets { settings.deleteSSH(settings.sshHosts[i].id) }
+                    }
+                    Button { editingSSH = SSHHostConfig(name: "Мой сервер", host: "") } label: {
+                        Label("Добавить сервер", systemImage: "plus.circle.fill")
+                    }
+                } header: {
+                    Text("Серверы (SSH)")
+                } footer: {
+                    Text("Подключите VPS к чату через «+» → Терминал: команды можно выполнять самому (начните сообщение с «!») или поручать агенту.")
+                }
+
+                Section {
+                    ForEach(settings.mcpServers) { server in
+                        Button { editingMCP = server } label: {
+                            HStack(spacing: 12) {
+                                IconTile(symbol: "puzzlepiece.extension", color: .teal, size: 30)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(server.name).foregroundStyle(.primary)
+                                    Text(server.url).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1)
+                                }
+                                Spacer()
+                                if !server.enabled {
+                                    Text("Выкл").font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+                    .onDelete { offsets in
+                        for i in offsets { settings.deleteMCP(settings.mcpServers[i].id) }
+                    }
+                    Button { editingMCP = MCPServerConfig(name: "", url: "https://") } label: {
+                        Label("Добавить MCP-сервер", systemImage: "plus.circle.fill")
+                    }
+                } header: {
+                    Text("MCP")
+                } footer: {
+                    Text("Удалённые MCP-серверы (Streamable HTTP). Их инструменты доступны агенту; первый вызов каждого инструмента вы подтверждаете.")
                 }
 
                 Section {
@@ -193,13 +252,17 @@ struct SettingsView: View {
                         .fontWeight(.semibold)
                 }
             }
-            .sheet(isPresented: $showPresets) {
-                ProviderPresetsSheet { preset in
-                    showPresets = false
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
-                        newProvider = preset.makeConfig()
-                    }
+            .sheet(item: $editingMCP) { server in
+                NavigationStack {
+                    MCPEditView(server: server, isNew: !settings.mcpServers.contains { $0.id == server.id })
                 }
+                .environmentObject(settings)
+            }
+            .sheet(item: $editingSSH) { host in
+                NavigationStack {
+                    SSHHostEditView(host: host, isNew: !settings.sshHosts.contains { $0.id == host.id })
+                }
+                .environmentObject(settings)
             }
             .sheet(item: $newProvider) { provider in
                 NavigationStack {
@@ -234,9 +297,8 @@ struct ProviderRow: View {
     let hasKey: Bool
 
     var body: some View {
-        let preset = ProviderPreset.find(provider.presetID)
         HStack(spacing: 12) {
-            IconTile(symbol: provider.icon, color: preset?.color ?? .gray, size: 32)
+            IconTile(symbol: provider.icon, color: .indigo, size: 32)
             VStack(alignment: .leading, spacing: 2) {
                 Text(provider.name)
                 Text(provider.models.isEmpty ? "Нет моделей" : Fmt.plural(provider.models.count, "модель", "модели", "моделей"))
@@ -244,7 +306,7 @@ struct ProviderRow: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
-            if !hasKey && provider.presetID != "ollama" {
+            if !hasKey {
                 Image(systemName: "key.slash")
                     .foregroundStyle(.orange)
                     .font(.footnote)
@@ -269,58 +331,8 @@ struct InstructionsEditor: View {
                         .allowsHitTesting(false)
                 }
             }
-            .navigationTitle("Инструкции")
+            .navigationTitle("Системный промпт")
             .navigationBarTitleDisplayMode(.inline)
-    }
-}
-
-// MARK: - Presets
-
-struct ProviderPresetsSheet: View {
-    let onPick: (ProviderPreset) -> Void
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    ForEach(ProviderPreset.all) { preset in
-                        Button {
-                            Haptics.tap()
-                            onPick(preset)
-                        } label: {
-                            HStack(spacing: 14) {
-                                IconTile(symbol: preset.icon, color: preset.color, size: 40)
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(preset.name)
-                                        .font(.headline)
-                                        .foregroundStyle(.primary)
-                                    Text(preset.note)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(2)
-                                }
-                                Spacer()
-                                Image(systemName: "chevron.right")
-                                    .font(.footnote.weight(.semibold))
-                                    .foregroundStyle(.tertiary)
-                            }
-                            .padding(.vertical, 4)
-                        }
-                    }
-                } footer: {
-                    Text("Любой сервис с OpenAI-совместимым API можно добавить через «Свой провайдер».")
-                }
-            }
-            .navigationTitle("Провайдер")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Отмена") { dismiss() }
-                }
-            }
-        }
-        .presentationDetents([.large])
     }
 }
 
@@ -338,7 +350,9 @@ struct ProviderEditView: View {
     @State private var newModel = ""
     @State private var fetching = false
     @State private var fetched: [String]?
+    @State private var lastFetched: [String]?
     @State private var errorText: String?
+    @State private var infoText: String?
     @State private var keyVisible = false
 
     init(provider: ProviderConfig, isNew: Bool) {
@@ -347,13 +361,11 @@ struct ProviderEditView: View {
         self.isNew = isNew
     }
 
-    private var preset: ProviderPreset? { ProviderPreset.find(draft.presetID) }
-
     var body: some View {
         Form {
             Section {
                 HStack(spacing: 14) {
-                    IconTile(symbol: draft.icon, color: preset?.color ?? .gray, size: 48)
+                    IconTile(symbol: draft.icon, color: .indigo, size: 48)
                     TextField("Название", text: $draft.name)
                         .font(.title3.weight(.semibold))
                 }
@@ -380,15 +392,8 @@ struct ProviderEditView: View {
                     }
                     .buttonStyle(.plain)
                 }
-                if let keyURL = preset?.keyURL, let url = URL(string: keyURL) {
-                    Link(destination: url) {
-                        Label("Получить ключ", systemImage: "arrow.up.right.square")
-                    }
-                }
             } header: {
                 Text("Ключ")
-            } footer: {
-                if let note = preset?.note { Text(note) }
             }
 
             Section {
@@ -402,6 +407,8 @@ struct ProviderEditView: View {
                     .font(.callout.monospaced())
             } header: {
                 Text("Подключение")
+            } footer: {
+                Text("Адрес API вместе с версией, например https://api.openai.com/v1 или https://openrouter.ai/api/v1.")
             }
 
             Section {
@@ -455,12 +462,34 @@ struct ProviderEditView: View {
                     Task { await fetchModels() }
                 } label: {
                     HStack {
-                        Label("Загрузить список с сервера", systemImage: "arrow.down.circle")
+                        Label("Загрузить все модели", systemImage: "arrow.down.circle")
                         Spacer()
                         if fetching { ProgressView() }
                     }
                 }
-                .disabled(fetching || draft.baseURL.isEmpty)
+                .disabled(fetching || draft.baseURL.count < 10)
+
+                if let all = lastFetched {
+                    Button {
+                        fetched = all
+                    } label: {
+                        Label("Выбрать вручную (\(all.count))", systemImage: "checklist")
+                    }
+                }
+
+                if !draft.models.isEmpty {
+                    Button(role: .destructive) {
+                        withAnimation { draft.models.removeAll() }
+                    } label: {
+                        Label("Удалить все модели", systemImage: "trash")
+                    }
+                }
+
+                if let infoText {
+                    Text(infoText)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
 
                 if let errorText {
                     Text(errorText)
@@ -468,9 +497,9 @@ struct ProviderEditView: View {
                         .foregroundStyle(.red)
                 }
             } header: {
-                Text("Модели")
+                Text("Модели · \(draft.models.count)")
             } footer: {
-                Text("Свайп вправо — сделать моделью по умолчанию.")
+                Text("«Загрузить все модели» добавляет сразу весь список провайдера. Свайп вправо — сделать моделью по умолчанию.")
             }
 
             if !isNew {
@@ -538,12 +567,20 @@ struct ProviderEditView: View {
     private func fetchModels() async {
         fetching = true
         errorText = nil
+        infoText = nil
         do {
             let ids = try await ModelFetcher.fetch(provider: draft, apiKey: apiKey.trimmingCharacters(in: .whitespacesAndNewlines))
             if ids.isEmpty {
                 errorText = "Сервер вернул пустой список"
             } else {
-                fetched = ids
+                let added = ids.filter { !draft.models.contains($0) }.sorted()
+                withAnimation { draft.models += added }
+                lastFetched = ids
+                infoText = added.isEmpty
+                    ? "Все \(ids.count) моделей уже добавлены."
+                    : "Добавлено \(Fmt.plural(added.count, "модель", "модели", "моделей"))."
+                if !isNew { commit() }
+                Haptics.success()
             }
         } catch {
             errorText = (error as? LLMError)?.message ?? error.localizedDescription
@@ -608,7 +645,306 @@ struct ModelSelectionSheet: View {
                     }
                     .fontWeight(.semibold)
                 }
+                ToolbarItem(placement: .bottomBar) {
+                    let allSelected = filtered.allSatisfy { selected.contains($0) }
+                    Button(allSelected ? "Снять все" : "Выбрать все") {
+                        if allSelected {
+                            selected.subtract(filtered)
+                        } else {
+                            selected.formUnion(filtered)
+                        }
+                        Haptics.selection()
+                    }
+                }
             }
+        }
+    }
+}
+
+// MARK: - MCP
+
+struct MCPEditView: View {
+    @EnvironmentObject private var settings: SettingsStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var draft: MCPServerConfig
+    @State private var header: String
+    @State private var testing = false
+    @State private var testResult: String?
+    @State private var testFailed = false
+    let isNew: Bool
+
+    init(server: MCPServerConfig, isNew: Bool) {
+        _draft = State(initialValue: server)
+        _header = State(initialValue: Keychain.get("mcp.\(server.id)") ?? "")
+        self.isNew = isNew
+    }
+
+    private var valid: Bool {
+        !draft.name.trimmingCharacters(in: .whitespaces).isEmpty &&
+        URL(string: draft.url).flatMap { $0.host }.map { !$0.isEmpty } == true
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                TextField("Название", text: $draft.name)
+                TextField("https://example.com/mcp", text: $draft.url)
+                    .keyboardType(.URL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .font(.callout.monospaced())
+                Toggle("Включён", isOn: $draft.enabled)
+            }
+            Section {
+                SecureField("Bearer … или Header: value", text: $header)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .font(.callout.monospaced())
+            } header: {
+                Text("Авторизация")
+            } footer: {
+                Text("Необязательно. Токен отправляется как Authorization: Bearer, либо укажите заголовок целиком. Хранится в Связке ключей.")
+            }
+            Section {
+                Button {
+                    Task { await test() }
+                } label: {
+                    HStack {
+                        Label("Проверить подключение", systemImage: "bolt.horizontal")
+                        Spacer()
+                        if testing { ProgressView() }
+                    }
+                }
+                .disabled(!valid || testing)
+                if let testResult {
+                    Text(testResult)
+                        .font(.footnote)
+                        .foregroundStyle(testFailed ? Color.red : Color.secondary)
+                }
+            }
+            if !isNew {
+                Section {
+                    Button("Удалить сервер", role: .destructive) {
+                        settings.deleteMCP(draft.id)
+                        dismiss()
+                    }
+                }
+            }
+        }
+        .navigationTitle(isNew ? "MCP-сервер" : draft.name)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("Отмена") { dismiss() }
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Сохранить") {
+                    settings.upsertMCP(draft)
+                    settings.setMCPHeader(header.trimmingCharacters(in: .whitespacesAndNewlines), for: draft.id)
+                    Haptics.success()
+                    dismiss()
+                }
+                .fontWeight(.semibold)
+                .disabled(!valid)
+            }
+        }
+    }
+
+    private func test() async {
+        testing = true
+        testResult = nil
+        defer { testing = false }
+        let client = MCPClient(config: draft, header: header)
+        do {
+            let tools = try await client.listTools()
+            testFailed = false
+            let names = tools.prefix(8).map(\.name).joined(separator: ", ")
+            testResult = "Работает: \(Fmt.plural(tools.count, "инструмент", "инструмента", "инструментов"))" + (names.isEmpty ? "" : " — \(names)\(tools.count > 8 ? "…" : "")")
+        } catch {
+            testFailed = true
+            testResult = (error as? LLMError)?.message ?? error.localizedDescription
+        }
+    }
+}
+
+// MARK: - SSH hosts
+
+struct SSHHostEditView: View {
+    @EnvironmentObject private var settings: SettingsStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var draft: SSHHostConfig
+    @State private var secret: String
+    @State private var passphrase: String
+    @State private var portText: String
+    @State private var testing = false
+    @State private var testResult: String?
+    @State private var testFailed = false
+    @State private var knownKey: String?
+    let isNew: Bool
+
+    init(host: SSHHostConfig, isNew: Bool) {
+        _draft = State(initialValue: host)
+        _secret = State(initialValue: Keychain.get("ssh.\(host.id)") ?? "")
+        _passphrase = State(initialValue: Keychain.get("ssh.pass.\(host.id)") ?? "")
+        _portText = State(initialValue: String(host.port))
+        _knownKey = State(initialValue: SSHKnownHosts.key(host.id))
+        self.isNew = isNew
+    }
+
+    private var valid: Bool {
+        !draft.name.trimmingCharacters(in: .whitespaces).isEmpty &&
+        !draft.host.trimmingCharacters(in: .whitespaces).isEmpty &&
+        !draft.username.trimmingCharacters(in: .whitespaces).isEmpty &&
+        (Int(portText) ?? 0) > 0
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                TextField("Название", text: $draft.name)
+                TextField("IP или домен", text: $draft.host)
+                    .keyboardType(.URL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .font(.callout.monospaced())
+                HStack {
+                    Text("Порт")
+                    TextField("22", text: $portText)
+                        .keyboardType(.numberPad)
+                        .multilineTextAlignment(.trailing)
+                        .font(.callout.monospaced())
+                }
+                HStack {
+                    Text("Пользователь")
+                    TextField("root", text: $draft.username)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .multilineTextAlignment(.trailing)
+                        .font(.callout.monospaced())
+                }
+            }
+            Section {
+                Picker("Вход", selection: $draft.auth) {
+                    ForEach(SSHHostConfig.Auth.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                if draft.auth == .password {
+                    SecureField("Пароль", text: $secret)
+                } else {
+                    TextEditor(text: $secret)
+                        .font(.caption.monospaced())
+                        .frame(minHeight: 120)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .overlay(alignment: .topLeading) {
+                            if secret.isEmpty {
+                                Text("-----BEGIN OPENSSH PRIVATE KEY-----")
+                                    .font(.caption.monospaced())
+                                    .foregroundStyle(.tertiary)
+                                    .padding(.top, 8)
+                                    .padding(.leading, 4)
+                                    .allowsHitTesting(false)
+                            }
+                        }
+                    SecureField("Пароль ключа (если есть)", text: $passphrase)
+                }
+            } header: {
+                Text("Авторизация")
+            } footer: {
+                Text(draft.auth == .key
+                     ? "Вставьте приватный ключ OpenSSH (ed25519 или RSA). Он хранится в Связке ключей и никуда не отправляется."
+                     : "Пароль хранится в Связке ключей iOS.")
+            }
+            Section {
+                Button {
+                    Task { await test() }
+                } label: {
+                    HStack {
+                        Label("Проверить подключение", systemImage: "bolt.horizontal")
+                        Spacer()
+                        if testing { ProgressView() }
+                    }
+                }
+                .disabled(!valid || testing || secret.isEmpty)
+                if let testResult {
+                    Text(testResult)
+                        .font(.footnote.monospaced())
+                        .foregroundStyle(testFailed ? Color.red : Color.secondary)
+                }
+            }
+            if let knownKey {
+                Section {
+                    Text(SSHKnownHosts.fingerprint(knownKey))
+                        .font(.caption.monospaced())
+                        .textSelection(.enabled)
+                    Button("Сбросить ключ сервера", role: .destructive) {
+                        SSHKnownHosts.forget(draft.id)
+                        self.knownKey = nil
+                    }
+                } header: {
+                    Text("Ключ сервера")
+                } footer: {
+                    Text("Запоминается при первом подключении. Если ключ изменится, подключение будет заблокировано — это защищает от перехвата.")
+                }
+            }
+            if !isNew {
+                Section {
+                    Button("Удалить сервер", role: .destructive) {
+                        settings.deleteSSH(draft.id)
+                        dismiss()
+                    }
+                }
+            }
+        }
+        .navigationTitle(isNew ? "Новый сервер" : draft.name)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("Отмена") { dismiss() }
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Сохранить") {
+                    save()
+                    Haptics.success()
+                    dismiss()
+                }
+                .fontWeight(.semibold)
+                .disabled(!valid)
+            }
+        }
+    }
+
+    private func normalized() -> SSHHostConfig {
+        var host = draft
+        host.host = host.host.trimmingCharacters(in: .whitespacesAndNewlines)
+        host.username = host.username.trimmingCharacters(in: .whitespacesAndNewlines)
+        host.port = Int(portText) ?? 22
+        return host
+    }
+
+    private func save() {
+        settings.upsertSSH(normalized())
+        settings.setSSHSecret(secret.trimmingCharacters(in: draft.auth == .key ? .whitespacesAndNewlines : .newlines), for: draft.id)
+        settings.setSSHPassphrase(passphrase, for: draft.id)
+    }
+
+    private func test() async {
+        testing = true
+        testResult = nil
+        defer { testing = false }
+        let terminal = SSHTerminal(host: normalized(),
+                                   secret: secret.trimmingCharacters(in: draft.auth == .key ? .whitespacesAndNewlines : .newlines),
+                                   passphrase: passphrase)
+        do {
+            let result = try await terminal.run("uname -sr; whoami", timeout: 20)
+            await terminal.disconnect()
+            testFailed = false
+            testResult = "Подключено: " + result.output.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\n", with: " · ")
+            knownKey = SSHKnownHosts.key(draft.id)
+        } catch {
+            await terminal.disconnect()
+            testFailed = true
+            testResult = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         }
     }
 }
