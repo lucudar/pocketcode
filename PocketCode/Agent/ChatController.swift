@@ -212,6 +212,10 @@ final class LocalChatModel: ChatController {
     // MARK: Settings of this chat
 
     override func setMode(_ mode: AgentMode) {
+        if mode != self.mode {
+            allowAllShell = false
+            allowedMCPTools = []
+        }
         self.mode = mode
         persist()
     }
@@ -551,6 +555,9 @@ final class LocalChatModel: ChatController {
         let system: String
         let subSystem: String
         let options: LLMOptions
+
+        var allowed: Set<String> { Set(specs.map(\.name)) }
+        var subAllowed: Set<String> { Set(subSpecs.map(\.name)) }
     }
 
     private func makeContext(_ resolved: ResolvedModel) async -> Context {
@@ -558,9 +565,10 @@ final class LocalChatModel: ChatController {
         await mcp.load(servers: settings.mcpServers) { [settings] id in settings.mcpHeader(id) }
         let host = sshHost
         var base = WorkspaceTools.specs(mode: mode)
+        // Plan mode stays read-only: no shell, and no MCP tools (they may change things).
         if host != nil && mode == .build { base.append(Self.bashSpec) }
-        base += mcp.specs
-        let mcpNames = settings.mcpServers.filter(\.enabled).map(\.name)
+        if mode == .build { base += mcp.specs }
+        let mcpNames = mode == .build ? settings.mcpServers.filter(\.enabled).map(\.name) : []
         return Context(
             client: client,
             resolved: resolved,
@@ -696,7 +704,7 @@ final class LocalChatModel: ChatController {
         for call in calls where call.name != "task" {
             if Task.isCancelled { break }
             messages[index].updateTool(call.id) { $0.status = .running }
-            let result = await execute(call, ctx: ctx)
+            let result = await execute(call, ctx: ctx, allowed: ctx.allowed)
             finish(call.id, in: index, with: result)
         }
         if !subagentCalls.isEmpty && !Task.isCancelled {
@@ -724,7 +732,11 @@ final class LocalChatModel: ChatController {
     }
 
     /// Runs one tool call, asking the user first where the call reaches outside the project.
-    private func execute(_ call: LLMToolCall, ctx: Context) async -> ToolResult {
+    private func execute(_ call: LLMToolCall, ctx: Context, allowed: Set<String>) async -> ToolResult {
+        // Only tools offered in this request may run (e.g. no writes in plan mode).
+        guard allowed.contains(call.name) else {
+            return ToolResult(output: "Error: инструмент \(call.name) недоступен в этом режиме", isError: true, title: nil)
+        }
         if call.name == "webfetch", let denial = await authorizeWebFetch(call) {
             return denial
         }
@@ -803,7 +815,7 @@ final class LocalChatModel: ChatController {
                     if Task.isCancelled { break }
                     let info = ToolCallInfo(callID: c.id, name: c.name, input: c.arguments, output: nil, status: .running, title: nil, errorText: nil)
                     messages[index].updateTool(call.id) { $0.subCalls = ($0.subCalls ?? []) + [info] }
-                    let result = await execute(c, ctx: ctx)
+                    let result = await execute(c, ctx: ctx, allowed: ctx.subAllowed)
                     changes += result.changes
                     messages[index].updateTool(call.id) { parent in
                         guard var subs = parent.subCalls, let i = subs.firstIndex(where: { $0.callID == c.id }) else { return }
