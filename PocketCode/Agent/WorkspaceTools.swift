@@ -6,9 +6,10 @@ struct ToolResult {
     var title: String?
 }
 
-private struct ToolFailure: Error {
+private struct ToolFailure: LocalizedError {
     let message: String
     init(_ message: String) { self.message = message }
+    var errorDescription: String? { message }
 }
 
 /// File-system tools the local agent can call. Everything is sandboxed to the project root.
@@ -156,7 +157,34 @@ final class WorkspaceTools {
         guard std.path == rootPath || std.path.hasPrefix(rootPath + "/") else {
             throw ToolFailure("Путь вне проекта: \(raw ?? "")")
         }
+        guard isInsideRootPhysically(std) else {
+            throw ToolFailure("Путь ведёт за пределы проекта через символическую ссылку: \(raw ?? "")")
+        }
         return std
+    }
+
+    /// Resolves symlinks of the nearest existing ancestor and checks the real location
+    /// is still inside the project, so links cannot point the agent outside the sandbox.
+    private func isInsideRootPhysically(_ url: URL) -> Bool {
+        let realRoot = root.resolvingSymlinksInPath().standardizedFileURL.path
+        var existing = url
+        var tail: [String] = []
+        while !fm.fileExists(atPath: existing.path) {
+            // A dangling symlink: refuse, writing through it could land anywhere.
+            if (try? fm.destinationOfSymbolicLink(atPath: existing.path)) != nil { return false }
+            let parent = existing.deletingLastPathComponent()
+            if parent.path == existing.path { return false }
+            tail.insert(existing.lastPathComponent, at: 0)
+            existing = parent
+        }
+        var real = existing.resolvingSymlinksInPath().standardizedFileURL
+        for part in tail { real.appendPathComponent(part) }
+        let path = real.standardizedFileURL.path
+        return path == realRoot || path.hasPrefix(realRoot + "/")
+    }
+
+    private func isSymlink(_ url: URL) -> Bool {
+        (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) ?? false
     }
 
     func relative(_ url: URL) -> String {
@@ -195,7 +223,7 @@ final class WorkspaceTools {
             }
             for item in sorted {
                 let name = item.lastPathComponent
-                if Self.ignoredNames.contains(name) { continue }
+                if Self.ignoredNames.contains(name) || isSymlink(item) { continue }
                 let dir = isDirectory(item)
                 lines.append(String(repeating: "  ", count: depth) + name + (dir ? "/" : ""))
                 count += 1
@@ -319,10 +347,11 @@ final class WorkspaceTools {
 
     private func allFiles(under dir: URL) -> [URL] {
         var out: [URL] = []
-        let keys: [URLResourceKey] = [.isDirectoryKey]
+        let keys: [URLResourceKey] = [.isDirectoryKey, .isSymbolicLinkKey]
         guard let enumerator = fm.enumerator(at: dir, includingPropertiesForKeys: keys) else { return [] }
         while let next = enumerator.nextObject() {
             guard let url = next as? URL else { continue }
+            if isSymlink(url) { continue }
             let name = url.lastPathComponent
             let isDir = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
             if Self.ignoredNames.contains(name) {
@@ -458,15 +487,54 @@ final class WorkspaceTools {
 
     // MARK: - webfetch
 
-    private func webfetch(_ args: JSONValue) async throws -> ToolResult {
-        let raw = try required(args, "url")
-        guard let url = URL(string: raw), let scheme = url.scheme, ["http", "https"].contains(scheme.lowercased()) else {
+    /// Parses and validates a webfetch target: http(s) only, public hosts only.
+    static func webTarget(_ rawURL: String?) throws -> URL {
+        let raw = (rawURL ?? "").trimmingCharacters(in: .whitespaces)
+        guard !raw.isEmpty, let url = URL(string: raw), let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
+              let host = url.host, !host.isEmpty else {
             throw ToolFailure("Некорректный URL")
         }
+        guard !isPrivateHost(host) else {
+            throw ToolFailure("Доступ к локальным и внутренним адресам запрещён: \(host)")
+        }
+        return url
+    }
+
+    /// Loopback, private, link-local and local-network names are off limits for the agent.
+    static func isPrivateHost(_ rawHost: String) -> Bool {
+        var host = rawHost.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]."))
+        if let zone = host.firstIndex(of: "%") { host = String(host[..<zone]) }
+        if host == "localhost" || host.hasSuffix(".localhost") || host.hasSuffix(".local")
+            || host.hasSuffix(".internal") || host.hasSuffix(".lan") || host.hasSuffix(".home.arpa") || !host.contains(".") && !host.contains(":") {
+            return true
+        }
+        let parts = host.split(separator: ".")
+        let o = parts.compactMap { UInt8($0) }
+        if parts.count == 4 && o.count == 4 {
+            switch (o[0], o[1]) {
+            case (0, _), (10, _), (127, _), (169, 254), (192, 168): return true
+            case (172, 16...31), (100, 64...127): return true
+            default: return false
+            }
+        }
+        if host.contains(":") {
+            // IPv6 literal: loopback, unspecified, unique-local (fc00::/7), link-local (fe80::/10), mapped IPv4.
+            if host == "::1" || host == "::" { return true }
+            if host.hasPrefix("fc") || host.hasPrefix("fd") || host.hasPrefix("fe8") || host.hasPrefix("fe9")
+                || host.hasPrefix("fea") || host.hasPrefix("feb") || host.hasPrefix("::ffff:") {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func webfetch(_ args: JSONValue) async throws -> ToolResult {
+        let raw = args["url"]?.string ?? ""
+        let url = try Self.webTarget(raw)
         var req = URLRequest(url: url)
         req.timeoutInterval = 30
         req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) PocketCode", forHTTPHeaderField: "User-Agent")
-        let (data, response) = try await URLSession.shared.data(for: req)
+        let (data, response) = try await URLSession.shared.data(for: req, delegate: RedirectGuard())
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<400).contains(status) else { throw ToolFailure("HTTP \(status)") }
         var text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) ?? ""
@@ -493,5 +561,23 @@ final class WorkspaceTools {
         let entities = ["&nbsp;": " ", "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": "\"", "&#39;": "'", "&apos;": "'"]
         for (k, v) in entities { s = s.replacingOccurrences(of: k, with: v) }
         return s.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+/// Re-checks every redirect so a public URL cannot bounce the agent into the local network.
+private final class RedirectGuard: NSObject, URLSessionTaskDelegate {
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        guard let url = request.url, let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
+              let host = url.host, !WorkspaceTools.isPrivateHost(host) else {
+            completionHandler(nil)
+            return
+        }
+        completionHandler(request)
     }
 }

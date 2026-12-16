@@ -55,6 +55,9 @@ final class LocalChatModel: ChatController {
     private let settings: SettingsStore
     private var session: ChatSession
     private var task: Task<Void, Never>?
+    private var permissionContinuation: CheckedContinuation<String, Never>?
+    /// Hosts the user allowed with "Всегда" for this chat.
+    private var allowedHosts: Set<String> = []
 
     init(project: Project, session: ChatSession, settings: SettingsStore) {
         self.project = project
@@ -81,7 +84,52 @@ final class LocalChatModel: ChatController {
     }
 
     override func onDisappear() {
+        if permissionContinuation != nil { respondPermission("reject") }
         persist()
+    }
+
+    override func respondPermission(_ response: String) {
+        permission = nil
+        let continuation = permissionContinuation
+        permissionContinuation = nil
+        continuation?.resume(returning: response)
+    }
+
+    private func askPermission(_ request: PermissionRequest) async -> String {
+        if permissionContinuation != nil { respondPermission("reject") }
+        return await withCheckedContinuation { continuation in
+            permissionContinuation = continuation
+            permission = request
+            Haptics.tap()
+        }
+    }
+
+    /// Network access is the one way project data could leave the device besides the model
+    /// provider, so every new host needs the user's explicit OK. Returns a denial result or nil.
+    private func authorizeWebFetch(_ call: LLMToolCall) async -> ToolResult? {
+        let target: URL
+        do {
+            let args = JSONValue.parse(call.arguments) ?? .object([:])
+            target = try WorkspaceTools.webTarget(args["url"]?.string)
+        } catch {
+            return ToolResult(output: "Error: \(error.localizedDescription)", isError: true, title: nil)
+        }
+        let host = (target.host ?? "").lowercased()
+        if allowedHosts.contains(host) { return nil }
+        let answer = await askPermission(PermissionRequest(
+            id: call.id,
+            title: "Агент хочет открыть страницу на \(host)",
+            detail: target.absoluteString
+        ))
+        switch answer {
+        case "always":
+            allowedHosts.insert(host)
+            return nil
+        case "once":
+            return nil
+        default:
+            return ToolResult(output: "Error: пользователь запретил доступ к \(host)", isError: true, title: host)
+        }
     }
 
     override func setMode(_ mode: AgentMode) {
@@ -103,6 +151,7 @@ final class LocalChatModel: ChatController {
 
     override func stop() {
         task?.cancel()
+        if permissionContinuation != nil { respondPermission("reject") }
     }
 
     override func send(_ text: String) {
@@ -229,7 +278,14 @@ final class LocalChatModel: ChatController {
                 if Task.isCancelled { break }
                 current.updateTool(call.id) { $0.status = .running }
                 messages[index] = current
-                let result = await tools.run(name: call.name, arguments: call.arguments)
+                let result: ToolResult
+                if call.name == "webfetch", let denial = await authorizeWebFetch(call) {
+                    result = denial
+                } else if Task.isCancelled {
+                    break
+                } else {
+                    result = await tools.run(name: call.name, arguments: call.arguments)
+                }
                 current.updateTool(call.id) { info in
                     info.status = result.isError ? .error : .completed
                     info.output = result.output
