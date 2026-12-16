@@ -4,10 +4,13 @@ enum AgentPrompt {
     static func system(project: Project, mode: AgentMode, custom: String) -> String {
         let tools = WorkspaceTools(root: project.url)
         let date = ISO8601DateFormatter.string(from: Date(), timeZone: .current, formatOptions: [.withFullDate])
+        let place = project.isGeneral
+            ? "This chat is not tied to a project. You have a scratch folder for any files you create; most questions need no tools at all."
+            : "You work on the project \"\(project.name)\". All file paths are relative to the project root."
 
         var s = """
         You are PocketCode, an expert software engineering agent running inside an iPhone app.
-        You work on the project "\(project.name)". All file paths are relative to the project root.
+        \(place)
 
         # How to work
         - Explore before changing anything: use `list`, `glob`, `grep` and `read`.

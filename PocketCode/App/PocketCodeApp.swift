@@ -7,7 +7,7 @@ struct PocketCodeApp: App {
 
     var body: some Scene {
         WindowGroup {
-            HomeView()
+            AppShell()
                 .environmentObject(settings)
                 .environmentObject(projects)
                 .environment(\.accent, settings.accent.color)

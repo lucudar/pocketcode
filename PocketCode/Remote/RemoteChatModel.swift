@@ -20,6 +20,7 @@ final class RemoteChatModel: ChatController {
 
     override var isRemote: Bool { true }
     override var contextLabel: String { server.name }
+    override var contextServer: ServerConfig? { server }
 
     override var modelLabel: String {
         if let model { return model.short }

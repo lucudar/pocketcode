@@ -3,35 +3,30 @@ import UIKit
 
 struct MessageRow: View {
     let message: ChatMessage
-    var showHeader: Bool = true
     var fontSize: CGFloat = 13
 
     var body: some View {
         if message.role == .user {
             UserBubble(text: message.plainText)
         } else {
-            AssistantBlock(message: message, showHeader: showHeader, fontSize: fontSize)
+            AssistantBlock(message: message, fontSize: fontSize)
         }
     }
 }
 
 struct UserBubble: View {
     let text: String
-    @Environment(\.accent) private var accent
 
     var body: some View {
         HStack {
-            Spacer(minLength: 48)
+            Spacer(minLength: 56)
             Text(text)
                 .font(.body)
-                .foregroundStyle(.white)
+                .foregroundStyle(.primary)
                 .textSelection(.enabled)
-                .padding(.horizontal, 14)
+                .padding(.horizontal, 15)
                 .padding(.vertical, 10)
-                .background(
-                    LinearGradient(colors: [accent.opacity(0.9), accent], startPoint: .topLeading, endPoint: .bottomTrailing),
-                    in: RoundedRectangle(cornerRadius: 20, style: .continuous)
-                )
+                .background(Color.userBubble, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                 .contextMenu {
                     Button {
                         UIPasteboard.general.string = text
@@ -44,59 +39,43 @@ struct UserBubble: View {
     }
 }
 
+/// Assistant reply: plain text on the page, no bubble, quiet actions underneath.
 struct AssistantBlock: View {
     let message: ChatMessage
-    let showHeader: Bool
     let fontSize: CGFloat
-    @Environment(\.accent) private var accent
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if showHeader {
-                HStack(spacing: 7) {
-                    Image(systemName: "sparkle")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 20, height: 20)
-                        .background(accent.gradient, in: Circle())
-                    Text(message.model.map { $0.split(separator: "/").last.map(String.init) ?? $0 } ?? "Ассистент")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                }
-            }
-
+        VStack(alignment: .leading, spacing: 12) {
             ForEach(message.parts) { part in
                 partView(part)
             }
 
             if message.streaming && !hasVisibleText {
                 TypingIndicator()
+                    .padding(.vertical, 4)
             }
 
             if let error = message.error {
+                let stopped = error == "Остановлено"
                 HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: error == "Остановлено" ? "stop.circle.fill" : "exclamationmark.triangle.fill")
-                        .foregroundStyle(error == "Остановлено" ? Color.secondary : Color.red)
+                    Image(systemName: stopped ? "stop.circle" : "exclamationmark.circle")
                     Text(error)
-                        .font(.footnote)
-                        .foregroundStyle(error == "Остановлено" ? Color.secondary : Color.red)
                         .textSelection(.enabled)
                 }
-                .padding(10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background((error == "Остановлено" ? Color.secondary : Color.red).opacity(0.1), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .font(.footnote)
+                .foregroundStyle(stopped ? Color.secondary : Color.red)
             }
 
             if !message.streaming && !message.plainText.isEmpty {
-                HStack(spacing: 16) {
+                HStack(spacing: 20) {
                     CopyButton(text: message.plainText)
                     ShareLink(item: message.plainText) {
                         Image(systemName: "square.and.arrow.up")
                     }
                     .buttonStyle(.plain)
                 }
-                .font(.footnote)
-                .foregroundStyle(.tertiary)
+                .font(.system(size: 14))
+                .foregroundStyle(.secondary)
                 .padding(.top, 2)
             }
         }
@@ -127,11 +106,12 @@ struct AssistantBlock: View {
         case .tool(let tool):
             ToolCallCard(tool: tool, fontSize: fontSize)
         case .file(let name):
-            ChipLabel(icon: "paperclip", text: name, tint: .secondary)
+            Label(name, systemImage: "paperclip")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
         }
     }
 }
-
 struct ReasoningView: View {
     let text: String
     let live: Bool
@@ -144,27 +124,27 @@ struct ReasoningView: View {
                 Haptics.selection()
             } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: "brain")
+                    Image(systemName: "lightbulb")
                         .symbolEffect(.pulse, isActive: live)
-                    Text(live ? "Размышляет…" : "Размышления")
+                    Text(live ? "Размышляет…" : "Ход мыслей")
                     Image(systemName: "chevron.right")
-                        .font(.caption2.weight(.bold))
+                        .font(.system(size: 9, weight: .bold))
                         .rotationEffect(.degrees(expanded ? 90 : 0))
                 }
-                .font(.footnote.weight(.medium))
+                .font(.footnote)
                 .foregroundStyle(.secondary)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
 
             if expanded {
                 Text(text.trimmingCharacters(in: .whitespacesAndNewlines))
                     .font(.footnote)
-                    .italic()
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
-                    .padding(.leading, 10)
+                    .padding(.leading, 12)
                     .overlay(alignment: .leading) {
-                        Rectangle().fill(Color.secondary.opacity(0.3)).frame(width: 2)
+                        Rectangle().fill(Color.hairline).frame(width: 2)
                     }
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
@@ -172,6 +152,7 @@ struct ReasoningView: View {
     }
 }
 
+/// A tool call as a single quiet line ("Чтение main.swift ›"); tap to see the details.
 struct ToolCallCard: View {
     let tool: ToolCallInfo
     var fontSize: CGFloat = 13
@@ -192,80 +173,63 @@ struct ToolCallCard: View {
 
     var body: some View {
         let diff = diffLines
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 8) {
             Button {
                 withAnimation(.snappy(duration: 0.28)) { expanded.toggle() }
                 Haptics.selection()
             } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: style.icon)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 26, height: 26)
-                        .background(style.color.gradient, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(style.label)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.primary)
-                        if let subtitle = tool.subtitle {
-                            Text(subtitle)
-                                .font(.caption.monospaced())
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                        }
+                HStack(spacing: 7) {
+                    statusIcon
+                        .frame(width: 16)
+                    Text(style.label)
+                        .font(.footnote.weight(.medium))
+                        .layoutPriority(1)
+                    if let subtitle = tool.subtitle {
+                        Text(subtitle)
+                            .font(.footnote.monospaced())
+                            .lineLimit(1)
+                            .truncationMode(.middle)
                     }
-
-                    Spacer(minLength: 4)
-
                     if let diff, tool.status == .completed {
                         let s = DiffLine.stats(diff)
-                        HStack(spacing: 4) {
+                        HStack(spacing: 3) {
                             if s.added > 0 { Text("+\(s.added)").foregroundStyle(.green) }
                             if s.removed > 0 { Text("−\(s.removed)").foregroundStyle(.red) }
                         }
-                        .font(.caption.monospacedDigit().weight(.semibold))
+                        .font(.caption2.monospacedDigit().weight(.semibold))
+                        .layoutPriority(1)
                     }
-
-                    statusView
-
                     Image(systemName: "chevron.right")
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(.tertiary)
+                        .font(.system(size: 9, weight: .bold))
                         .rotationEffect(.degrees(expanded ? 90 : 0))
+                    Spacer(minLength: 0)
                 }
-                .padding(10)
+                .foregroundStyle(tool.status == .error ? Color.red : Color.secondary)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
 
             if expanded {
-                Divider().padding(.horizontal, 10)
                 detail(diff: diff)
                     .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.subtleFill.opacity(0.7), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .transition(.opacity)
             }
         }
-        .background(Color.softFill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .stroke(tool.status == .error ? Color.red.opacity(0.35) : Color.primary.opacity(0.05), lineWidth: 0.5)
-        )
     }
 
     @ViewBuilder
-    private var statusView: some View {
+    private var statusIcon: some View {
         switch tool.status {
         case .pending, .running:
-            ProgressView().controlSize(.small)
+            ProgressView().controlSize(.mini)
         case .completed:
-            Image(systemName: "checkmark.circle.fill")
-                .foregroundStyle(.green)
-                .transition(.scale.combined(with: .opacity))
+            Image(systemName: style.icon)
+                .font(.system(size: 12, weight: .medium))
         case .error:
-            Image(systemName: "xmark.circle.fill")
-                .foregroundStyle(.red)
+            Image(systemName: "exclamationmark.circle")
+                .font(.system(size: 12, weight: .medium))
         }
     }
 
@@ -300,7 +264,6 @@ struct ToolCallCard: View {
         }
     }
 }
-
 struct TodoListView: View {
     let input: JSONValue?
 

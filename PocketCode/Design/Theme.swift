@@ -59,10 +59,20 @@ private struct AccentKey: EnvironmentKey {
     static let defaultValue: Color = AccentChoice.orange.color
 }
 
+private struct SerifTextKey: EnvironmentKey {
+    static let defaultValue = true
+}
+
 extension EnvironmentValues {
     var accent: Color {
         get { self[AccentKey.self] }
         set { self[AccentKey.self] = newValue }
+    }
+
+    /// Whether assistant replies are set in a serif face (a calmer reading style).
+    var serifText: Bool {
+        get { self[SerifTextKey.self] }
+        set { self[SerifTextKey.self] = newValue }
     }
 }
 
@@ -78,6 +88,14 @@ extension Color {
             ? UIColor(red: 0.075, green: 0.078, blue: 0.09, alpha: 1)
             : UIColor(red: 0.962, green: 0.965, blue: 0.975, alpha: 1)
     })
+
+    // Warm, quiet surfaces for the minimal chat-first look.
+    static let appBackground = dynamic(light: hex(0xFAF9F6), dark: hex(0x1F1E1C))
+    static let sidebarBackground = dynamic(light: hex(0xF2F0EB), dark: hex(0x171615))
+    static let surface = dynamic(light: hex(0xFFFFFF), dark: hex(0x2B2927))
+    static let userBubble = dynamic(light: hex(0xEDEAE4), dark: hex(0x35332F))
+    static let subtleFill = dynamic(light: hex(0xEFECE6), dark: hex(0x2B2927))
+    static let hairline = dynamic(light: UIColor(white: 0, alpha: 0.09), dark: UIColor(white: 1, alpha: 0.10))
 
     static func dynamic(light: UIColor, dark: UIColor) -> Color {
         Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? dark : light })
@@ -233,5 +251,24 @@ enum Fmt {
         if n10 == 1 && n100 != 11 { return "\(n) \(one)" }
         if (2...4).contains(n10) && !(12...14).contains(n100) { return "\(n) \(few)" }
         return "\(n) \(many)"
+    }
+}
+
+// MARK: - Typography
+
+enum Typo {
+    static func reading(_ style: Font.TextStyle, serif: Bool) -> Font {
+        .system(style, design: serif ? .serif : .default)
+    }
+
+    static let greeting = Font.system(size: 30, weight: .regular, design: .serif)
+    static let screenTitle = Font.system(size: 28, weight: .semibold, design: .serif)
+}
+
+extension View {
+    /// Warm background for lists and forms instead of the default grouped gray.
+    func warmBackground() -> some View {
+        scrollContentBackground(.hidden)
+            .background(Color.appBackground.ignoresSafeArea())
     }
 }

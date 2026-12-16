@@ -4,6 +4,7 @@ struct ServerView: View {
     let server: ServerConfig
     @EnvironmentObject private var settings: SettingsStore
     @EnvironmentObject private var router: Router
+    @EnvironmentObject private var shell: Shell
     @Environment(\.accent) private var accent
 
     @State private var sessions: [OCSession] = []
@@ -18,10 +19,14 @@ struct ServerView: View {
             Section {
                 VStack(alignment: .leading, spacing: 16) {
                     HStack(spacing: 14) {
-                        IconTile(symbol: "desktopcomputer", color: .indigo, size: 60)
+                        Image(systemName: "desktopcomputer")
+                            .font(.system(size: 22, weight: .light))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 56, height: 56)
+                            .background(Color.subtleFill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                         VStack(alignment: .leading, spacing: 4) {
                             Text(server.name)
-                                .font(.title2.bold())
+                                .font(Typo.screenTitle)
                             HStack(spacing: 6) {
                                 StatusDot(online: online)
                                 Text(online == nil ? "Проверка…" : (online == true ? "В сети" : "Нет связи"))
@@ -68,7 +73,7 @@ struct ServerView: View {
                 }
             }
 
-            Section("Сессии") {
+            Section("Чаты") {
                 if loading && sessions.isEmpty {
                     HStack {
                         Spacer()
@@ -76,12 +81,17 @@ struct ServerView: View {
                         Spacer()
                     }
                 } else if sessions.isEmpty && errorText == nil {
-                    EmptyRow(icon: "bubble.left.and.bubble.right", title: "Сессий нет", subtitle: "Начните новый чат — агент будет работать на компьютере")
+                    EmptyRow(icon: "bubble.left.and.bubble.right", title: "Чатов нет", subtitle: "Начните новый чат — агент будет работать на компьютере")
                 }
                 ForEach(sessions) { session in
-                    NavigationLink(value: Route.remoteChat(server, session)) {
+                    Button {
+                        shell.open(.remote(server, session))
+                    } label: {
                         SessionRow(title: session.title, preview: session.directory ?? "", date: session.updated)
+                            .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
+                    .listRowBackground(Color.surface)
                     .swipeActions(edge: .trailing) {
                         Button(role: .destructive) {
                             Task { await delete(session) }
@@ -93,8 +103,10 @@ struct ServerView: View {
             }
         }
         .listStyle(.insetGrouped)
+        .warmBackground()
         .navigationTitle(server.name)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(Color.appBackground, for: .navigationBar)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
@@ -141,7 +153,7 @@ struct ServerView: View {
         do {
             let session = try await api.createSession()
             Haptics.success()
-            router.push(.remoteChat(server, session))
+            shell.open(.remote(server, session))
         } catch {
             errorText = (error as? LLMError)?.message ?? error.localizedDescription
             Haptics.error()

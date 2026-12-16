@@ -17,6 +17,7 @@ final class SettingsStore: ObservableObject {
     @Published var maxSteps: Int { didSet { save() } }
     @Published var customInstructions: String { didSet { save() } }
     @Published var codeFontSize: Double { didSet { save() } }
+    @Published var serifResponses: Bool { didSet { save() } }
     @Published var githubToken: String { didSet { Keychain.set(githubToken, for: "github.token") } }
 
     private struct Persisted: Codable {
@@ -28,6 +29,7 @@ final class SettingsStore: ObservableObject {
         var maxSteps: Int?
         var customInstructions: String?
         var codeFontSize: Double?
+        var serifResponses: Bool?
     }
 
     private static let storageKey = "pocketcode.settings.v1"
@@ -46,6 +48,7 @@ final class SettingsStore: ObservableObject {
         maxSteps = stored.maxSteps ?? 40
         customInstructions = stored.customInstructions ?? ""
         codeFontSize = stored.codeFontSize ?? 13
+        serifResponses = stored.serifResponses ?? true
         githubToken = Keychain.get("github.token") ?? ""
     }
 
@@ -58,7 +61,8 @@ final class SettingsStore: ObservableObject {
             appearance: appearance,
             maxSteps: maxSteps,
             customInstructions: customInstructions,
-            codeFontSize: codeFontSize
+            codeFontSize: codeFontSize,
+            serifResponses: serifResponses
         )
         if let data = try? JSONEncoder().encode(p) {
             UserDefaults.standard.set(data, forKey: Self.storageKey)

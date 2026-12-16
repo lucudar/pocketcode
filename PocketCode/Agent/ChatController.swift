@@ -18,6 +18,10 @@ class ChatController: ObservableObject {
     var isRemote: Bool { false }
     var modelLabel: String { model?.short ?? "Модель" }
     var contextLabel: String { "" }
+    /// The local project this chat works in (nil for remote chats).
+    var contextProject: Project? { nil }
+    /// The computer this chat runs on (nil for local chats).
+    var contextServer: ServerConfig? { nil }
 
     func send(_ text: String) {}
     func stop() {}
@@ -73,6 +77,7 @@ final class LocalChatModel: ChatController {
     }
 
     override var contextLabel: String { project.name }
+    override var contextProject: Project? { project }
 
     override var modelLabel: String {
         settings.resolve(model)?.modelID.split(separator: "/").last.map(String.init) ?? "Выберите модель"

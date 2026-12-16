@@ -4,6 +4,7 @@ import SwiftUI
 struct MarkdownView: View {
     let text: String
     var codeFontSize: CGFloat = 13
+    @Environment(\.serifText) private var serif
 
     var body: some View {
         let blocks = MarkdownParser.parse(text)
@@ -20,13 +21,13 @@ struct MarkdownView: View {
         switch block {
         case .paragraph(let s):
             Text(MarkdownParser.inline(s))
-                .font(.body)
-                .lineSpacing(2)
+                .font(Typo.reading(.body, serif: serif))
+                .lineSpacing(3)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
         case .heading(let level, let s):
             Text(MarkdownParser.inline(s))
-                .font(level == 1 ? Font.title2.bold() : (level == 2 ? Font.title3.bold() : Font.headline))
+                .font(Typo.reading(level == 1 ? .title2 : (level == 2 ? .title3 : .headline), serif: serif).weight(.semibold))
                 .padding(.top, 4)
                 .textSelection(.enabled)
         case .bullet(let marker, let s, let indent):
@@ -36,7 +37,8 @@ struct MarkdownView: View {
                     .foregroundStyle(.secondary)
                     .frame(minWidth: 14, alignment: .trailing)
                 Text(MarkdownParser.inline(s))
-                    .font(.body)
+                    .font(Typo.reading(.body, serif: serif))
+                    .lineSpacing(3)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -47,7 +49,7 @@ struct MarkdownView: View {
                     .fill(Color.secondary.opacity(0.4))
                     .frame(width: 3)
                 Text(MarkdownParser.inline(s))
-                    .font(.body)
+                    .font(Typo.reading(.body, serif: serif))
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
             }

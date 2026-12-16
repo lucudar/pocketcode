@@ -143,6 +143,15 @@ struct SettingsView: View {
                         Label("Тема", systemImage: "circle.lefthalf.filled")
                     }
 
+                    Toggle(isOn: $settings.serifResponses) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Label("Книжный шрифт ответов", systemImage: "textformat")
+                            Text("Ответы агента набираются шрифтом с засечками — так длинный текст легче читать.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
                             Label("Размер кода", systemImage: "textformat.size")

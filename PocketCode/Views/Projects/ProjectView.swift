@@ -4,6 +4,7 @@ struct ProjectView: View {
     let project: Project
     @EnvironmentObject private var settings: SettingsStore
     @EnvironmentObject private var router: Router
+    @EnvironmentObject private var shell: Shell
     @Environment(\.accent) private var accent
 
     @State private var sessions: [ChatSession] = []
@@ -16,24 +17,28 @@ struct ProjectView: View {
             Section {
                 VStack(alignment: .leading, spacing: 16) {
                     HStack(spacing: 14) {
-                        LetterTile(name: project.name, size: 60)
+                        Image(systemName: "folder")
+                            .font(.system(size: 24, weight: .light))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 56, height: 56)
+                            .background(Color.subtleFill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                         VStack(alignment: .leading, spacing: 4) {
                             Text(project.name)
-                                .font(.title2.bold())
+                                .font(Typo.screenTitle)
                                 .lineLimit(2)
-                            Text("\(Fmt.plural(fileCount, "файл", "файла", "файлов")) · \(Fmt.plural(sessions.count, "сессия", "сессии", "сессий"))")
+                            Text("\(Fmt.plural(fileCount, "файл", "файла", "файлов")) · \(Fmt.plural(sessions.count, "чат", "чата", "чатов"))")
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
                         }
                     }
                     HStack(spacing: 10) {
                         ActionTile(icon: "plus.bubble.fill", title: "Новый чат", color: accent, prominent: true) {
-                            router.push(.localChat(project, UUID().uuidString))
+                            shell.newChat(in: project)
                         }
-                        ActionTile(icon: "folder.fill", title: "Файлы", color: .blue) {
+                        ActionTile(icon: "folder.fill", title: "Файлы", color: .secondary) {
                             router.push(.files(project, project.url))
                         }
-                        ActionTile(icon: "square.and.arrow.up", title: "Экспорт", color: .green) {
+                        ActionTile(icon: "square.and.arrow.up", title: "Экспорт", color: .secondary) {
                             exportZip()
                         }
                     }
@@ -43,14 +48,19 @@ struct ProjectView: View {
             .listRowBackground(Color.clear)
             .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
 
-            Section("Сессии") {
+            Section("Чаты") {
                 if sessions.isEmpty {
-                    EmptyRow(icon: "bubble.left.and.bubble.right", title: "Сессий пока нет", subtitle: "Начните новый чат с агентом")
+                    EmptyRow(icon: "bubble.left.and.bubble.right", title: "Чатов пока нет", subtitle: "Начните новый чат с агентом")
                 }
                 ForEach(sessions) { session in
-                    NavigationLink(value: Route.localChat(project, session.id)) {
+                    Button {
+                        shell.open(.local(project, session.id))
+                    } label: {
                         SessionRow(title: session.title, preview: session.preview, date: session.updatedAt, badge: session.model?.short, mode: session.mode)
+                            .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
+                    .listRowBackground(Color.surface)
                     .swipeActions(edge: .trailing) {
                         Button(role: .destructive) {
                             SessionStore.delete(session.id, project: project.url)
@@ -63,12 +73,14 @@ struct ProjectView: View {
             }
         }
         .listStyle(.insetGrouped)
+        .warmBackground()
         .navigationTitle(project.name)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(Color.appBackground, for: .navigationBar)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
-                    router.push(.localChat(project, UUID().uuidString))
+                    shell.newChat(in: project)
                 } label: {
                     Image(systemName: "square.and.pencil")
                 }

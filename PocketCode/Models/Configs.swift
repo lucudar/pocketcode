@@ -130,3 +130,24 @@ struct Project: Identifiable, Hashable {
 
     var id: String { name }
 }
+
+/// Chats started without a project live in their own small workspace, so the agent
+/// still has a sandboxed folder to work in. It is visible in Files as "Chats".
+enum Workspace {
+    static var generalURL: URL {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Chats", isDirectory: true)
+    }
+
+    static var general: Project {
+        let url = generalURL
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return Project(name: "Без проекта", url: url, sessionCount: 0, modified: Date.distantPast)
+    }
+}
+
+extension Project {
+    var isGeneral: Bool {
+        url.standardizedFileURL.path == Workspace.generalURL.standardizedFileURL.path
+    }
+}
