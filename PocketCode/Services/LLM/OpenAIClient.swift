@@ -32,11 +32,12 @@ struct OpenAIClient: LLMClient {
                         "messages": Self.buildMessages(system: system, messages: messages),
                         "stream_options": ["include_usage": true],
                     ]
-                    if options.effort != .auto {
-                        if baseURL.contains("openrouter.ai") {
-                            body["reasoning"] = ["effort": options.effort.rawValue]
+                    let isOpenRouter = baseURL.contains("openrouter.ai")
+                    if let value = options.effort.openAIValue(extended: isOpenRouter || baseURL.contains("api.openai.com")) {
+                        if isOpenRouter {
+                            body["reasoning"] = ["effort": value]
                         } else {
-                            body["reasoning_effort"] = options.effort.rawValue
+                            body["reasoning_effort"] = value
                         }
                     }
                     if !tools.isEmpty {

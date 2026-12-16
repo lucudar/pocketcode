@@ -71,7 +71,7 @@ struct SettingsView: View {
                     Picker(selection: $settings.defaultEffort) {
                         ForEach(ReasoningEffort.allCases) { Text($0.title).tag($0) }
                     } label: {
-                        Label("Размышление", systemImage: "brain")
+                        Label("Thinking effort", systemImage: "brain")
                     }
                     Picker(selection: $settings.contextWindow) {
                         ForEach([32_000, 64_000, 128_000, 200_000, 400_000, 1_000_000], id: \.self) { n in
@@ -277,7 +277,7 @@ struct SettingsView: View {
                 .environmentObject(settings)
             }
             .sheet(isPresented: $showModelPicker) {
-                ModelPickerView(groups: settings.modelGroups(), selected: settings.defaultModel) { ref in
+                ModelPickerView(groups: settings.modelGroups(), selected: settings.defaultModel, effort: $settings.defaultEffort) { ref in
                     if let ref { settings.defaultModel = ref }
                 }
                 .presentationDetents([.medium, .large])

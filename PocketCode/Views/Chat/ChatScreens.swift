@@ -62,11 +62,14 @@ struct ModelPickerView: View {
     let groups: [ModelGroup]
     let selected: ModelRef?
     var allowDefault: Bool = false
+    /// When set, the picker also shows the thinking toggle and effort level, like Claude's model menu.
+    var effort: Binding<ReasoningEffort>? = nil
     let onSelect: (ModelRef?) -> Void
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accent) private var accent
     @State private var query = ""
+    @State private var lastLevel: ReasoningEffort = .high
 
     private var filtered: [ModelGroup] {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
@@ -90,6 +93,9 @@ struct ModelPickerView: View {
                     )
                 } else {
                     List {
+                        if let effort, query.isEmpty {
+                            effortSection(effort)
+                        }
                         if allowDefault && query.isEmpty {
                             Section {
                                 row(title: "По умолчанию", subtitle: "Модель из конфигурации opencode", isSelected: selected == nil) {
@@ -124,6 +130,52 @@ struct ModelPickerView: View {
                     Button("Готово") { dismiss() }
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private func effortSection(_ effort: Binding<ReasoningEffort>) -> some View {
+        Section {
+            Toggle(isOn: Binding(
+                get: { effort.wrappedValue.isOn },
+                set: { on in
+                    if on {
+                        effort.wrappedValue = lastLevel
+                    } else {
+                        if effort.wrappedValue.isOn { lastLevel = effort.wrappedValue }
+                        effort.wrappedValue = .off
+                    }
+                    Haptics.selection()
+                }
+            )) {
+                Label("Thinking", systemImage: "brain")
+            }
+            .tint(accent)
+            if effort.wrappedValue.isOn {
+                Picker("Effort", selection: Binding(
+                    get: { effort.wrappedValue },
+                    set: { level in
+                        effort.wrappedValue = level
+                        lastLevel = level
+                        Haptics.selection()
+                    }
+                )) {
+                    ForEach(ReasoningEffort.levels) { level in
+                        Text(level.title).tag(level)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .listRowSeparator(.hidden)
+            }
+        } header: {
+            Text("Effort")
+        } footer: {
+            Text(effort.wrappedValue.isOn
+                 ? "Чем выше уровень, тем глубже модель думает и тем больше тратит токенов."
+                 : "Модель отвечает сразу, без размышления.")
+        }
+        .onAppear {
+            if effort.wrappedValue.isOn { lastLevel = effort.wrappedValue }
         }
     }
 

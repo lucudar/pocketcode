@@ -33,7 +33,16 @@ struct AnthropicClient: LLMClient {
                         "system": [["type": "text", "text": system, "cache_control": ["type": "ephemeral"]]],
                         "messages": Self.buildMessages(messages),
                     ]
-                    if let budget = options.effort.anthropicBudget {
+                    if Self.usesAdaptiveThinking(model) {
+                        // Current Claude models: adaptive thinking, depth set by effort. budget_tokens is rejected there.
+                        body["max_tokens"] = 64000
+                        if options.effort.isOn {
+                            var effort = options.effort.rawValue
+                            if effort == "xhigh" && model.lowercased().contains("-4-6") { effort = "high" }
+                            body["thinking"] = ["type": "adaptive", "display": "summarized"]
+                            body["output_config"] = ["effort": effort]
+                        }
+                    } else if let budget = options.effort.anthropicBudget {
                         body["thinking"] = ["type": "enabled", "budget_tokens": budget]
                         body["max_tokens"] = budget + 16384
                     }
@@ -118,6 +127,24 @@ struct AnthropicClient: LLMClient {
         }
     }
 
+    /// Claude 4.6 and newer (and Fable/Mythos) take adaptive thinking with `output_config.effort`;
+    /// older models (Claude 3.x, 4.0–4.5) still need `budget_tokens`. Unknown names are treated as current.
+    static func usesAdaptiveThinking(_ model: String) -> Bool {
+        let id = model.lowercased()
+        if id.contains("fable") || id.contains("mythos") { return true }
+        if id.contains("claude-3") { return false }
+        let pattern = #"(opus|sonnet|haiku)-(\d+)(?:-(\d{1,2}))?(?!\d)"#
+        guard let regex = try? NSRegularExpression(pattern: pattern),
+              let match = regex.firstMatch(in: id, range: NSRange(id.startIndex..., in: id)),
+              let majorRange = Range(match.range(at: 2), in: id),
+              let major = Int(id[majorRange]) else { return true }
+        if major >= 5 { return true }
+        if major < 4 { return false }
+        var minor = 0
+        if let minorRange = Range(match.range(at: 3), in: id) { minor = Int(id[minorRange]) ?? 0 }
+        return minor >= 6
+    }
+
     static func buildMessages(_ messages: [LLMMessage]) -> [[String: Any]] {
         var out: [[String: Any]] = []
         var pendingResults: [[String: Any]] = []
@@ -156,8 +183,8 @@ struct AnthropicClient: LLMClient {
             case .assistant:
                 flushResults()
                 var blocks: [[String: Any]] = []
-                if let r = m.reasoning, let sig = m.reasoningSignature, !r.isEmpty, !sig.isEmpty {
-                    blocks.append(["type": "thinking", "thinking": r, "signature": sig])
+                if let sig = m.reasoningSignature, !sig.isEmpty {
+                    blocks.append(["type": "thinking", "thinking": m.reasoning ?? "", "signature": sig])
                 }
                 let text = m.text.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !text.isEmpty {

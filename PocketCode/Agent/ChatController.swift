@@ -12,7 +12,7 @@ class ChatController: ObservableObject {
     @Published var model: ModelRef?
     @Published var modelGroups: [ModelGroup] = []
     @Published var usageLabel: String?
-    @Published var effort: ReasoningEffort = .auto
+    @Published var effort: ReasoningEffort = .off
     @Published var terminal: [TerminalEntry] = []
     @Published var sshHostID: String?
     @Published var contextTokens = 0
@@ -610,7 +610,7 @@ final class LocalChatModel: ChatController {
     private enum StepOutcome { case finished, failed, `continue` }
 
     private func runStep(_ ctx: Context) async -> StepOutcome {
-        let history = llmHistory(messages, includeThinking: effort != .auto)
+        let history = llmHistory(messages, includeThinking: true)
         var current = ChatMessage(role: .assistant, model: ctx.resolved.modelID, isStreaming: true)
         messages.append(current)
         let index = messages.count - 1

@@ -87,7 +87,14 @@ struct ChatView: View {
         .onAppear { controller.onAppear() }
         .onDisappear { controller.onDisappear() }
         .sheet(isPresented: $showModelPicker) {
-            ModelPickerView(groups: controller.modelGroups, selected: controller.model, allowDefault: controller.isRemote) { ref in
+            ModelPickerView(
+                groups: controller.modelGroups,
+                selected: controller.model,
+                allowDefault: controller.isRemote,
+                effort: controller.supportsEffort
+                    ? Binding(get: { controller.effort }, set: { controller.setEffort($0) })
+                    : nil
+            ) { ref in
                 if let ref { controller.setModel(ref) } else { controller.model = nil }
             }
             .presentationDetents([.medium, .large])
@@ -272,7 +279,7 @@ struct ChatView: View {
                 focused: $inputFocused,
                 isRunning: controller.isRunning,
                 attachments: attachments,
-                modelLabel: controller.modelLabel,
+                modelLabel: modelButtonLabel,
                 menu: { composerMenu },
                 chips: { composerChips },
                 trailing: { contextGauge },
@@ -305,13 +312,6 @@ struct ChatView: View {
             ChipButton(icon: "map", text: "План", tint: .blue) {
                 controller.setMode(.build)
                 Haptics.selection()
-            }
-        }
-        if controller.supportsEffort && controller.effort != .auto {
-            Menu {
-                effortPicker
-            } label: {
-                ChipLabel(icon: controller.effort.icon, text: controller.effort.short, tint: accent)
             }
         }
         if let host = controller.sshHost {
@@ -352,12 +352,10 @@ struct ChatView: View {
         return "Контекст: \(Fmt.tokens(controller.contextTokens)) из \(Fmt.tokens(window)) (\(percent)%)"
     }
 
-    private var effortPicker: some View {
-        Picker("Размышление", selection: Binding(get: { controller.effort }, set: { controller.setEffort($0) })) {
-            ForEach(ReasoningEffort.allCases) { effort in
-                Label(effort.title, systemImage: effort.icon).tag(effort)
-            }
-        }
+    /// "model · effort", as in Claude's composer.
+    private var modelButtonLabel: String {
+        guard controller.supportsEffort, controller.effort.isOn else { return controller.modelLabel }
+        return "\(controller.modelLabel) · \(controller.effort.title)"
     }
 
     @ViewBuilder
@@ -377,13 +375,6 @@ struct ChatView: View {
         Picker("Режим", selection: Binding(get: { controller.mode }, set: { controller.setMode($0) })) {
             ForEach(AgentMode.allCases) { mode in
                 Label("\(mode.title) — \(mode.subtitle)", systemImage: mode.icon).tag(mode)
-            }
-        }
-        if controller.supportsEffort {
-            Menu {
-                effortPicker
-            } label: {
-                Label("Размышление: \(controller.effort.short)", systemImage: "brain")
             }
         }
         if controller.supportsTerminal {
@@ -756,12 +747,13 @@ struct Composer<MenuContent: View, Chips: View, Trailing: View>: View {
                     HStack(spacing: 3) {
                         Text(modelLabel)
                             .lineLimit(1)
+                            .truncationMode(.middle)
                         Image(systemName: "chevron.down")
                             .font(.system(size: 8, weight: .bold))
                     }
                     .font(.footnote.weight(.medium))
                     .foregroundStyle(.secondary)
-                    .frame(maxWidth: 120, alignment: .trailing)
+                    .frame(maxWidth: 170, alignment: .trailing)
                 }
                 .buttonStyle(.plain)
                 .layoutPriority(1)

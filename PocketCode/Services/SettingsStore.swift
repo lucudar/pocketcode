@@ -55,7 +55,7 @@ final class SettingsStore: ObservableObject {
         appearance = stored.appearance ?? .system
         contextWindow = stored.contextWindow ?? 128_000
         autoCompact = stored.autoCompact ?? true
-        defaultEffort = stored.defaultEffort ?? .auto
+        defaultEffort = stored.defaultEffort ?? .high
         mcpServers = stored.mcpServers ?? []
         sshHosts = stored.sshHosts ?? []
         customInstructions = stored.customInstructions ?? ""

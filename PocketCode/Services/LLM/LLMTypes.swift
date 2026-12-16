@@ -32,7 +32,7 @@ struct LLMToolSpec {
 }
 
 struct LLMOptions {
-    var effort: ReasoningEffort = .auto
+    var effort: ReasoningEffort = .off
 }
 
 enum LLMEvent {

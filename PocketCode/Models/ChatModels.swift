@@ -300,46 +300,53 @@ struct PermissionRequest: Identifiable, Hashable {
     let detail: String?
 }
 
-/// How hard the model should think before answering.
+/// How hard the model should think before answering. `off` keeps the raw value "auto" so older saved chats still decode.
 enum ReasoningEffort: String, Codable, CaseIterable, Identifiable, Hashable {
-    case auto, low, medium, high
+    case off = "auto"
+    case low, medium, high, xhigh, max
 
     var id: String { rawValue }
 
+    /// The five thinking levels, without `off`.
+    static let levels: [ReasoningEffort] = [.low, .medium, .high, .xhigh, .max]
+
+    var isOn: Bool { self != .off }
+
+    /// Name shown in the UI: the level as the API calls it.
     var title: String {
         switch self {
-        case .auto: return "Обычное"
-        case .low: return "Немного подумать"
-        case .medium: return "Подумать"
-        case .high: return "Хорошо подумать"
-        }
-    }
-
-    var short: String {
-        switch self {
-        case .auto: return "Авто"
-        case .low: return "Низкое"
-        case .medium: return "Среднее"
-        case .high: return "Высокое"
+        case .off: return "off"
+        default: return rawValue
         }
     }
 
     var icon: String {
         switch self {
-        case .auto: return "brain"
+        case .off: return "brain"
         case .low: return "lightbulb"
         case .medium: return "lightbulb.max"
-        case .high: return "brain.head.profile"
+        case .high, .xhigh, .max: return "brain.head.profile"
         }
     }
 
-    /// Thinking budget for the Anthropic API.
+    /// Value for OpenAI-style `reasoning_effort`. Only OpenAI and OpenRouter know "xhigh"; others top out at "high".
+    func openAIValue(extended: Bool) -> String? {
+        switch self {
+        case .off: return nil
+        case .low, .medium, .high: return rawValue
+        case .xhigh, .max: return extended ? "xhigh" : "high"
+        }
+    }
+
+    /// Thinking budget for older Claude models that still take `budget_tokens`.
     var anthropicBudget: Int? {
         switch self {
-        case .auto: return nil
+        case .off: return nil
         case .low: return 4_000
-        case .medium: return 12_000
-        case .high: return 32_000
+        case .medium: return 10_000
+        case .high: return 20_000
+        case .xhigh: return 32_000
+        case .max: return 48_000
         }
     }
 }
