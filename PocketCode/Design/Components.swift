@@ -38,27 +38,6 @@ struct LetterTile: View {
     }
 }
 
-struct ChipLabel: View {
-    let icon: String
-    let text: String
-    var tint: Color
-
-    var body: some View {
-        HStack(spacing: 5) {
-            Image(systemName: icon)
-                .font(.system(size: 11, weight: .semibold))
-            Text(text)
-                .lineLimit(1)
-                .truncationMode(.middle)
-        }
-        .font(.footnote.weight(.medium))
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .foregroundStyle(tint)
-        .background(tint.opacity(0.13), in: Capsule())
-    }
-}
-
 struct StatusDot: View {
     let online: Bool?
 
