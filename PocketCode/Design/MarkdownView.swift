@@ -4,11 +4,11 @@ import SwiftUI
 struct MarkdownView: View {
     let text: String
     var codeFontSize: CGFloat = 13
-    @Environment(\.serifText) private var serif
+    @Environment(\.ui) private var ui
 
     var body: some View {
         let blocks = MarkdownParser.parse(text)
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: ui.density.blockSpacing) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
                 view(for: block)
             }
@@ -21,13 +21,13 @@ struct MarkdownView: View {
         switch block {
         case .paragraph(let s):
             Text(MarkdownParser.inline(s))
-                .font(Typo.reading(.body, serif: serif))
-                .lineSpacing(3)
+                .font(Typo.reading(.body, font: ui.replyFont))
+                .lineSpacing(ui.lineSpacing.points)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
         case .heading(let level, let s):
             Text(MarkdownParser.inline(s))
-                .font(Typo.reading(level == 1 ? .title2 : (level == 2 ? .title3 : .headline), serif: serif).weight(.semibold))
+                .font(Typo.reading(level == 1 ? .title2 : (level == 2 ? .title3 : .headline), font: ui.replyFont).weight(.semibold))
                 .padding(.top, 4)
                 .textSelection(.enabled)
         case .bullet(let marker, let s, let indent):
@@ -37,8 +37,8 @@ struct MarkdownView: View {
                     .foregroundStyle(.secondary)
                     .frame(minWidth: 14, alignment: .trailing)
                 Text(MarkdownParser.inline(s))
-                    .font(Typo.reading(.body, serif: serif))
-                    .lineSpacing(3)
+                    .font(Typo.reading(.body, font: ui.replyFont))
+                    .lineSpacing(ui.lineSpacing.points)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -49,7 +49,7 @@ struct MarkdownView: View {
                     .fill(Color.secondary.opacity(0.4))
                     .frame(width: 3)
                 Text(MarkdownParser.inline(s))
-                    .font(Typo.reading(.body, serif: serif))
+                    .font(Typo.reading(.body, font: ui.replyFont))
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
             }

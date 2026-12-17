@@ -39,9 +39,18 @@ final class Shell: ObservableObject {
         current = .local(Workspace.general, UUID().uuidString)
     }
 
+    /// Set by `replace(with:)` so changing the chat underneath does not pop the navigation stack.
+    var keepNavigation = false
+
     func open(_ target: ChatTarget) {
         current = target
         setSidebar(false)
+    }
+
+    /// Swaps the open chat (after a rename or delete) without leaving the screen the user is on.
+    func replace(with target: ChatTarget) {
+        keepNavigation = true
+        current = target
     }
 
     /// Starts an empty chat; by default in the same project as the current one.
@@ -140,7 +149,11 @@ struct AppShell: View {
             openSettings()
         }
         .onChange(of: shell.current) { _, _ in
-            router.popToRoot()
+            if shell.keepNavigation {
+                shell.keepNavigation = false
+            } else {
+                router.popToRoot()
+            }
         }
         .onChange(of: shell.sidebarOpen) { _, open in
             if open {
@@ -235,6 +248,7 @@ struct SidebarView: View {
     @EnvironmentObject private var router: Router
     @EnvironmentObject private var projects: ProjectStore
     @Environment(\.accent) private var accent
+    @Environment(\.ui) private var ui
     @State private var query = ""
 
     private var filtered: [RecentChat] {
@@ -315,33 +329,27 @@ struct SidebarView: View {
                             .padding(.horizontal, 12)
                             .padding(.vertical, 8)
                     }
-                    ForEach(groups) { group in
-                        ProjectHeaderRow(project: group.project, count: group.chats.count) {
-                            shell.newChat(in: group.project)
-                        }
-                        VStack(alignment: .leading, spacing: 0) {
-                            ForEach(group.chats) { chat in
-                                RecentRow(chat: chat, selected: shell.isCurrent(chat)) {
-                                    shell.open(.local(chat.project, chat.sessionID))
-                                }
-                                .contextMenu {
-                                    Button(role: .destructive) {
-                                        shell.delete(chat, projects: projects.projects)
-                                    } label: {
-                                        Label("Удалить чат", systemImage: "trash")
-                                    }
-                                }
+                    if ui.groupSidebar {
+                        ForEach(groups) { group in
+                            ProjectHeaderRow(project: group.project, count: ui.sidebarCounts ? group.chats.count : nil) {
+                                shell.newChat(in: group.project)
                             }
+                            .contextMenu { projectMenu(group.project) }
+                            VStack(alignment: .leading, spacing: 0) {
+                                ForEach(group.chats) { chat in chatRow(chat, nested: true) }
+                            }
+                            // The 1px indentation guide of nested chats.
+                            .overlay(alignment: .leading) {
+                                Rectangle()
+                                    .fill(Color.ink.opacity(0.2))
+                                    .frame(width: 1)
+                                    .padding(.leading, 21)
+                                    .padding(.vertical, 2)
+                            }
+                            .padding(.bottom, 6)
                         }
-                        // The 1px indentation guide of nested chats.
-                        .overlay(alignment: .leading) {
-                            Rectangle()
-                                .fill(Color.ink.opacity(0.2))
-                                .frame(width: 1)
-                                .padding(.leading, 21)
-                                .padding(.vertical, 2)
-                        }
-                        .padding(.bottom, 6)
+                    } else {
+                        ForEach(filtered) { chat in chatRow(chat, nested: false) }
                     }
                 }
                 .padding(.horizontal, 8)
@@ -381,6 +389,39 @@ struct SidebarView: View {
         router.push(route)
         shell.setSidebar(false)
     }
+
+    private func chatRow(_ chat: RecentChat, nested: Bool) -> some View {
+        RecentRow(chat: chat, selected: shell.isCurrent(chat), nested: nested) {
+            shell.open(.local(chat.project, chat.sessionID))
+        }
+        .contextMenu {
+            if !chat.project.isGeneral {
+                Button { navigate(.project(chat.project)) } label: {
+                    Label("Открыть проект", systemImage: "folder")
+                }
+            }
+            Button(role: .destructive) {
+                shell.delete(chat, projects: projects.projects)
+            } label: {
+                Label("Удалить чат", systemImage: "trash")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func projectMenu(_ project: Project) -> some View {
+        Button { shell.newChat(in: project) } label: { Label("Новый чат", systemImage: "square.and.pencil") }
+        if !project.isGeneral {
+            Button { navigate(.project(project)) } label: { Label("Открыть проект", systemImage: "folder") }
+            Button { navigate(.projectSettings(project)) } label: { Label("Настройки проекта", systemImage: "slider.horizontal.3") }
+            Button {
+                projects.togglePin(projects.current(project))
+                shell.reloadRecents(projects: projects.projects)
+            } label: {
+                Label(project.meta.pinned ? "Открепить" : "Закрепить", systemImage: project.meta.pinned ? "pin.slash" : "pin")
+            }
+        }
+    }
 }
 
 private struct SidebarRow: View {
@@ -412,29 +453,28 @@ private struct SidebarRow: View {
 /// A project ("agent") row: a 20px colored tile and the name; tapping it starts a chat there.
 private struct ProjectHeaderRow: View {
     let project: Project
-    let count: Int
+    let count: Int?
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 10) {
-                if project.isGeneral {
-                    Image(systemName: "bubble.left")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(Color(uiColor: Color.hex(0xF2F2F2)))
-                        .frame(width: 20, height: 20)
-                        .background(Palette.tiles[0], in: RoundedRectangle(cornerRadius: Radius.card))
-                } else {
-                    LetterTile(name: project.name, size: 20)
-                }
+                ProjectTile(project: project, size: 20)
                 Text(project.isGeneral ? "Без проекта" : project.name)
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(Color.ink)
                     .lineLimit(1)
+                if project.meta.pinned {
+                    Image(systemName: "pin.fill")
+                        .font(.system(size: 8))
+                        .foregroundStyle(Color.inkTertiary)
+                }
                 Spacer(minLength: 6)
-                Text("\(count)")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(Color.inkTertiary)
+                if let count {
+                    Text("\(count)")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(Color.inkTertiary)
+                }
                 Image(systemName: "plus")
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(Color.inkTertiary)
@@ -452,16 +492,28 @@ private struct ProjectHeaderRow: View {
 private struct RecentRow: View {
     let chat: RecentChat
     let selected: Bool
+    var nested: Bool = true
     let action: () -> Void
     @Environment(\.accent) private var accent
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 8) {
-                Text(chat.title)
-                    .font(.subheadline.weight(selected ? .medium : .regular))
-                    .foregroundStyle(selected ? Color.ink : Color.inkSecondary)
-                    .lineLimit(1)
+                if !nested {
+                    ProjectTile(project: chat.project, size: 16)
+                }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(chat.title)
+                        .font(.subheadline.weight(selected ? .medium : .regular))
+                        .foregroundStyle(selected ? Color.ink : Color.inkSecondary)
+                        .lineLimit(1)
+                    if !nested && !chat.project.isGeneral {
+                        Text(chat.project.name)
+                            .font(.caption2)
+                            .foregroundStyle(Color.inkTertiary)
+                            .lineLimit(1)
+                    }
+                }
                 Spacer(minLength: 6)
                 if selected {
                     Rectangle()
@@ -470,9 +522,10 @@ private struct RecentRow: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.leading, 32)
+            .padding(.leading, nested ? 32 : 12)
             .padding(.trailing, 12)
-            .frame(height: 32)
+            .frame(minHeight: 32)
+            .padding(.vertical, nested ? 0 : 3)
             .contentShape(Rectangle())
         }
         .buttonStyle(SidebarButtonStyle())

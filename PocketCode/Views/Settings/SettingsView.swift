@@ -19,7 +19,7 @@ struct SettingsView: View {
                             Label("Модель по умолчанию", systemImage: "cpu")
                                 .foregroundStyle(.primary)
                             Spacer()
-                            Text(settings.resolve(settings.defaultModel)?.ref.short ?? "Не выбрана")
+                            Text(defaultModelLabel)
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                         }
@@ -67,11 +67,6 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    Picker(selection: $settings.defaultEffort) {
-                        ForEach(ReasoningEffort.allCases) { Text($0.title).tag($0) }
-                    } label: {
-                        Label("Thinking effort", systemImage: "brain")
-                    }
                     Picker(selection: $settings.contextWindow) {
                         Text("Авто").tag(0)
                         ForEach([32_000, 64_000, 128_000, 200_000, 256_000, 400_000, 1_000_000], id: \.self) { n in
@@ -179,71 +174,27 @@ struct SettingsView: View {
                     Text("Необязательно. Нужен для приватных репозиториев и чтобы не упираться в лимиты API при импорте.")
                 }
 
-                Section("Оформление") {
-                    Picker(selection: $settings.appearance) {
-                        ForEach(AppearanceChoice.allCases) { Text($0.title).tag($0) }
+                Section {
+                    NavigationLink {
+                        InterfaceSettingsView()
                     } label: {
-                        Label("Тема", systemImage: "circle.lefthalf.filled")
-                    }
-
-                    VStack(alignment: .leading, spacing: 10) {
-                        Label("Акцент", systemImage: "paintpalette")
-                        HStack(spacing: 8) {
-                            ForEach(AccentChoice.pickable) { choice in
-                                Button {
-                                    settings.accent = choice
-                                    Haptics.selection()
-                                } label: {
-                                    RoundedRectangle(cornerRadius: Radius.control)
-                                        .fill(choice.color)
-                                        .frame(height: 28)
-                                        .overlay {
-                                            if settings.accent == choice {
-                                                Image(systemName: "checkmark")
-                                                    .font(.system(size: 11, weight: .bold))
-                                                    .foregroundStyle(choice.on)
-                                            }
-                                        }
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: Radius.control + 2)
-                                                .stroke(settings.accent == choice ? Color.ink : Color.clear, lineWidth: 1.5)
-                                                .padding(-3)
-                                        )
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel(choice.title)
-                            }
-                        }
-                        .padding(.horizontal, 3)
-                    }
-                    .padding(.vertical, 4)
-
-                    Toggle(isOn: $settings.serifResponses) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Label("Книжный шрифт ответов", systemImage: "textformat")
-                            Text("Ответы агента набираются шрифтом с засечками — так длинный текст легче читать.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack {
-                            Label("Размер кода", systemImage: "textformat.size")
+                        HStack(spacing: 12) {
+                            Label("Интерфейс", systemImage: "paintpalette")
                             Spacer()
-                            Text("\(Int(settings.codeFontSize)) pt")
+                            RoundedRectangle(cornerRadius: Radius.chip)
+                                .fill(settings.accent.color)
+                                .frame(width: 14, height: 14)
+                            Text(settings.ui.tone.title)
                                 .foregroundStyle(.secondary)
-                                .monospacedDigit()
+                                .lineLimit(1)
                         }
-                        Slider(value: $settings.codeFontSize, in: 10...18, step: 1)
-                        Text("func hello() { print(\"PocketCode\") }")
-                            .font(.system(size: CGFloat(settings.codeFontSize), design: .monospaced))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.6)
                     }
-                    .padding(.vertical, 4)
+                } header: {
+                    Text("Оформление")
+                } footer: {
+                    Text("Тема, цвет фона и акцента, размер текста, шрифт ответов, вид сообщений и шагов агента, поле ввода и боковое меню.")
                 }
+
 
                 Section {
                     HStack {
@@ -293,6 +244,12 @@ struct SettingsView: View {
                 }
                 .presentationDetents([.medium, .large])
             }
+    }
+
+    /// "model · effort", the same way the chat's model button shows it.
+    private var defaultModelLabel: String {
+        guard let short = settings.resolve(settings.defaultModel)?.ref.short else { return "Не выбрана" }
+        return settings.defaultEffort.isOn ? "\(short) · \(settings.defaultEffort.title)" : short
     }
 
     private var appVersion: String {

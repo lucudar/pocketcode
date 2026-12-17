@@ -90,6 +90,37 @@ struct TurnView: View {
 
 // MARK: - User
 
+/// The user's prompt, in the style picked in Settings → Interface.
+struct UserBubbleBackground: ViewModifier {
+    @Environment(\.ui) private var ui
+    @Environment(\.accent) private var accent
+    @Environment(\.onAccent) private var onAccent
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Radius.surface)
+        switch ui.userBubble {
+        case .filled:
+            content
+                .foregroundStyle(Color.ink)
+                .background(Color.userBubble, in: shape)
+        case .outlined:
+            content
+                .foregroundStyle(Color.ink)
+                .overlay(shape.stroke(Color.strokeControl, lineWidth: 1))
+        case .accent:
+            content
+                .foregroundStyle(onAccent)
+                .background(accent, in: shape)
+        case .plain:
+            content
+                .foregroundStyle(Color.inkSecondary)
+                .overlay(alignment: .trailing) {
+                    Rectangle().fill(accent).frame(width: 2)
+                }
+        }
+    }
+}
+
 struct UserMessageView: View {
     let message: ChatMessage
     let actions: TurnActions
@@ -114,11 +145,10 @@ struct UserMessageView: View {
                     Spacer(minLength: 56)
                     Text(text)
                         .font(.body)
-                        .foregroundStyle(Color.ink)
                         .lineSpacing(3)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 8)
-                        .background(Color.userBubble, in: RoundedRectangle(cornerRadius: Radius.surface))
+                        .modifier(UserBubbleBackground())
                         .contentShape(RoundedRectangle(cornerRadius: Radius.surface))
                         .onTapGesture {
                             withAnimation(.snappy) { showActions.toggle() }
@@ -364,6 +394,7 @@ struct AssistantTurnView: View {
     let turn: ChatTurn
     let actions: TurnActions
     let fontSize: CGFloat
+    @Environment(\.ui) private var ui
 
     private var segments: [Segment] {
         var out: [Segment] = []
@@ -425,7 +456,7 @@ struct AssistantTurnView: View {
     var body: some View {
         let segments = self.segments
         let streaming = turn.streaming
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: ui.density.blockSpacing + 2) {
             ForEach(segments) { segment in
                 view(segment, live: streaming && segment.id == segments.last?.id)
             }
@@ -502,7 +533,9 @@ struct AssistantTurnView: View {
         case .text(_, let text):
             MarkdownView(text: text, codeFontSize: fontSize)
         case .reasoning(_, let text, let isLive, let seconds):
-            ReasoningView(text: text, live: isLive, seconds: seconds)
+            if ui.showReasoning {
+                ReasoningView(text: text, live: isLive, seconds: seconds)
+            }
         case .tools(_, let items):
             if items.count == 1, case .tool(let tool) = items[0] {
                 ToolCallCard(tool: tool, fontSize: fontSize)
@@ -768,7 +801,11 @@ struct ToolGroupView: View {
     let items: [GroupItem]
     let live: Bool
     var fontSize: CGFloat = 13
-    @State private var expanded = false
+    @State private var expandedChoice: Bool?
+    @Environment(\.ui) private var ui
+
+    /// Starts as chosen in Settings → Interface, then follows the user's taps.
+    private var expanded: Bool { expandedChoice ?? (ui.steps == .expanded) }
 
     private var tools: [ToolCallInfo] {
         items.compactMap { if case .tool(let t) = $0 { return t } else { return nil } }
@@ -782,7 +819,7 @@ struct ToolGroupView: View {
         let allReverted = !changes.isEmpty && changes.allSatisfy { $0.reverted == true }
         VStack(alignment: .leading, spacing: 10) {
             Button {
-                withAnimation(.snappy(duration: 0.28)) { expanded.toggle() }
+                withAnimation(.snappy(duration: 0.28)) { expandedChoice = !expanded }
                 Haptics.selection()
             } label: {
                 HStack(spacing: 7) {
@@ -814,7 +851,7 @@ struct ToolGroupView: View {
             }
             .buttonStyle(.plain)
 
-            if !expanded && live {
+            if !expanded && live && ui.steps != .collapsed {
                 // Live feed: the latest steps, so it's clear what the agent is doing.
                 VStack(alignment: .leading, spacing: 5) {
                     ForEach(Array(tools.suffix(3).enumerated()), id: \.element.callID) { _, tool in

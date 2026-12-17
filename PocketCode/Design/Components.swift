@@ -239,3 +239,41 @@ struct NavyList<Content: View>: View {
         .background(Color.appBackground.ignoresSafeArea())
     }
 }
+
+// MARK: - Project tile
+
+/// A project's square tile: its color, and its icon or first letter.
+struct ProjectTile: View {
+    let project: Project
+    var size: CGFloat = 38
+
+    static let icons = [
+        "folder", "chevron.left.forwardslash.chevron.right", "terminal", "globe", "iphone", "server.rack",
+        "gamecontroller", "cpu", "doc.text", "paintbrush", "chart.bar", "book", "hammer", "ladybug",
+        "sparkles", "cube", "cart", "music.note", "photo", "bolt",
+    ]
+
+    static func color(_ project: Project) -> Color {
+        if let i = project.meta.colorIndex, Palette.tiles.indices.contains(i) { return Palette.tiles[i] }
+        return Palette.color(for: project.name)
+    }
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: max(Radius.chip, size * 0.12))
+                .fill(project.isGeneral ? Palette.tiles[0] : Self.color(project))
+            if project.isGeneral {
+                Image(systemName: "bubble.left")
+                    .font(.system(size: size * 0.5, weight: .semibold))
+            } else if let icon = project.meta.icon {
+                Image(systemName: icon)
+                    .font(.system(size: size * 0.46, weight: .medium))
+            } else {
+                Text(String(project.name.prefix(1)).uppercased())
+                    .font(Typo.display(size * 0.62))
+            }
+        }
+        .foregroundStyle(Color(uiColor: Color.hex(0xF2F2F2)))
+        .frame(width: size, height: size)
+    }
+}

@@ -11,6 +11,7 @@ struct PocketCodeApp: App {
                 .environmentObject(settings)
                 .environmentObject(projects)
                 .brand(settings.accent)
+                .interfacePrefs(settings.ui)
                 .foregroundStyle(Color.ink)
                 .preferredColorScheme(settings.appearance.colorScheme)
         }

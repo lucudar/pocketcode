@@ -138,39 +138,40 @@ extension View {
 
 // MARK: - Colors
 
-// One navy family, layered: canvas → sidebar → stage → cards → floating surfaces.
-// Depth comes from small ink steps and hairlines, not from shadows.
+// One color family, layered: canvas → sidebar → stage → cards → floating surfaces.
+// Depth comes from small ink steps and hairlines, not from shadows. The dark family follows
+// the chosen tone (navy by default, as in Hermes; graphite or OLED black on request).
 extension Color {
     /// The window canvas behind grouped screens.
-    static let groupedBackground = dynamic(light: hex(0xF3F3F6), dark: hex(0x0B0B1A))
+    static let groupedBackground = toned(light: 0xF3F3F6, neutral: 0xF2F2F2, navy: 0x0B0B1A, graphite: 0x101012, black: 0x000000)
     /// Rows grouped into one card.
-    static let cardBackground = dynamic(light: hex(0xFFFFFF), dark: hex(0x14142A))
-    static let softFill = dynamic(light: hex(0xECECF1), dark: hex(0x13132A))
+    static let cardBackground = toned(light: 0xFFFFFF, neutral: 0xFFFFFF, navy: 0x14142A, graphite: 0x1C1C1F, black: 0x121212)
+    static let softFill = toned(light: 0xECECF1, neutral: 0xEDEDED, navy: 0x13132A, graphite: 0x1A1A1D, black: 0x111111)
 
-    static let codeBackground = dynamic(light: hex(0xEDEDF2), dark: hex(0x090918))
+    static let codeBackground = toned(light: 0xEDEDF2, neutral: 0xF0F0F0, navy: 0x090918, graphite: 0x0E0E10, black: 0x0A0A0A)
 
     /// The stage: chat and main screens.
-    static let appBackground = dynamic(light: hex(0xF7F7F9), dark: hex(0x0D0D1C))
-    static let sidebarBackground = dynamic(light: hex(0xEEEEF3), dark: hex(0x0A0A17))
+    static let appBackground = toned(light: 0xF7F7F9, neutral: 0xF8F8F8, navy: 0x0D0D1C, graphite: 0x141416, black: 0x000000)
+    static let sidebarBackground = toned(light: 0xEEEEF3, neutral: 0xEFEFEF, navy: 0x0A0A17, graphite: 0x0F0F11, black: 0x080808)
     /// Floating surfaces: the composer, banners, cards over the transcript.
-    static let surface = dynamic(light: hex(0xFFFFFF), dark: hex(0x171635))
+    static let surface = toned(light: 0xFFFFFF, neutral: 0xFFFFFF, navy: 0x171635, graphite: 0x232327, black: 0x1A1A1A)
     /// The user's prompt: a 5% ink wash, no border.
-    static let userBubble = dynamic(light: UIColor(red: 11/255, green: 11/255, blue: 36/255, alpha: 0.06), dark: UIColor(white: 0.95, alpha: 0.06))
-    static let subtleFill = dynamic(light: UIColor(red: 11/255, green: 11/255, blue: 36/255, alpha: 0.06), dark: UIColor(white: 0.95, alpha: 0.07))
+    static let userBubble = inkAlpha(light: 0.06, dark: 0.06)
+    static let subtleFill = inkAlpha(light: 0.06, dark: 0.07)
     /// Dividers and quiet strokes (ink 10%).
-    static let hairline = dynamic(light: UIColor(red: 11/255, green: 11/255, blue: 36/255, alpha: 0.10), dark: UIColor(white: 0.95, alpha: 0.10))
+    static let hairline = inkAlpha(light: 0.10, dark: 0.10)
     /// Strokes of controls (ink 18%).
-    static let strokeControl = dynamic(light: UIColor(red: 11/255, green: 11/255, blue: 36/255, alpha: 0.18), dark: UIColor(white: 0.95, alpha: 0.18))
+    static let strokeControl = inkAlpha(light: 0.18, dark: 0.18)
 
-    /// Primary ink: navy on light, off-white on dark.
-    static let ink = dynamic(light: hex(0x0B0B24), dark: hex(0xF2F2F2))
-    static let inkSecondary = dynamic(light: UIColor(red: 11/255, green: 11/255, blue: 36/255, alpha: 0.72), dark: UIColor(white: 0.95, alpha: 0.70))
-    static let inkTertiary = dynamic(light: UIColor(red: 11/255, green: 11/255, blue: 36/255, alpha: 0.56), dark: UIColor(white: 0.95, alpha: 0.50))
+    /// Primary ink: navy (or near-black) on light, off-white on dark.
+    static let ink = inkAlpha(light: 1, dark: 1)
+    static let inkSecondary = inkAlpha(light: 0.72, dark: 0.70)
+    static let inkTertiary = inkAlpha(light: 0.56, dark: 0.50)
 
     /// The high-contrast call to action (send/stop): ink 90% with the card color as its glyph.
-    static let mono = dynamic(light: UIColor(red: 11/255, green: 11/255, blue: 36/255, alpha: 0.92), dark: UIColor(white: 0.95, alpha: 0.92))
+    static let mono = inkAlpha(light: 0.92, dark: 0.92)
     /// Text and icons drawn on top of `mono`.
-    static let onMono = dynamic(light: hex(0xFFFFFF), dark: hex(0x171635))
+    static let onMono = surfaceOnInk
     /// Switches take the brand fill.
     static let toggleTint = Color(uiColor: hex(0x0000F2))
 
@@ -180,6 +181,35 @@ extension Color {
     static let statusPending = dynamic(light: hex(0xA34F00), dark: hex(0xF27900))
     /// Explicit failures only.
     static let statusDanger = dynamic(light: hex(0xA22A20), dark: hex(0xFF7373))
+
+    private static let surfaceOnInk = toned(light: 0xFFFFFF, neutral: 0xFFFFFF, navy: 0x171635, graphite: 0x1C1C1F, black: 0x000000)
+
+    /// A color per tone; `light` is the navy-tinted light gray, `neutral` the plain one for graphite and black.
+    static func toned(light: UInt32, neutral: UInt32, navy: UInt32, graphite: UInt32, black: UInt32) -> Color {
+        Color(uiColor: UIColor { traits in
+            let tone = Appearance.tone
+            if traits.userInterfaceStyle == .dark {
+                switch tone {
+                case .navy: return hex(navy)
+                case .graphite: return hex(graphite)
+                case .black: return hex(black)
+                }
+            }
+            return hex(tone == .navy ? light : neutral)
+        })
+    }
+
+    /// The ink at some opacity: navy (or near-black) on light, off-white on dark.
+    static func inkAlpha(light: CGFloat, dark: CGFloat) -> Color {
+        Color(uiColor: UIColor { traits in
+            if traits.userInterfaceStyle == .dark {
+                return UIColor(red: 0.95, green: 0.95, blue: 0.95, alpha: dark)
+            }
+            return Appearance.tone == .navy
+                ? UIColor(red: 11 / 255, green: 11 / 255, blue: 36 / 255, alpha: light)
+                : UIColor(red: 17 / 255, green: 17 / 255, blue: 20 / 255, alpha: light)
+        })
+    }
 
     static func dynamic(light: UIColor, dark: UIColor) -> Color {
         Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? dark : light })
@@ -285,11 +315,14 @@ enum FileIcons {
 // MARK: - Haptics
 
 enum Haptics {
-    static func tap() { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
-    static func soft() { UIImpactFeedbackGenerator(style: .soft).impactOccurred() }
-    static func selection() { UISelectionFeedbackGenerator().selectionChanged() }
-    static func success() { UINotificationFeedbackGenerator().notificationOccurred(.success) }
-    static func error() { UINotificationFeedbackGenerator().notificationOccurred(.error) }
+    /// Turned off in Settings → Interface.
+    static var enabled = true
+
+    static func tap() { if enabled { UIImpactFeedbackGenerator(style: .light).impactOccurred() } }
+    static func soft() { if enabled { UIImpactFeedbackGenerator(style: .soft).impactOccurred() } }
+    static func selection() { if enabled { UISelectionFeedbackGenerator().selectionChanged() } }
+    static func success() { if enabled { UINotificationFeedbackGenerator().notificationOccurred(.success) } }
+    static func error() { if enabled { UINotificationFeedbackGenerator().notificationOccurred(.error) } }
 }
 
 // MARK: - Glass / material background
@@ -365,6 +398,10 @@ enum Typo {
         .system(style, design: serif ? .serif : .default)
     }
 
+    static func reading(_ style: Font.TextStyle, font: ReplyFont) -> Font {
+        .system(style, design: font.design)
+    }
+
     /// The condensed light display face: only for H1s, panel titles and the wordmark.
     static func display(_ size: CGFloat) -> Font {
         .system(size: size, weight: .light).width(.compressed)
@@ -383,9 +420,22 @@ extension View {
             .background(Color.appBackground.ignoresSafeArea())
     }
 
-    /// A display title with Hermes' tight tracking.
+    /// A display title: condensed and tight like Hermes, or the plain system face if turned off.
     func displayTitle(_ size: CGFloat = 34) -> some View {
-        font(Typo.display(size)).tracking(-0.5)
+        modifier(DisplayTitle(size: size))
+    }
+}
+
+private struct DisplayTitle: ViewModifier {
+    let size: CGFloat
+    @Environment(\.ui) private var ui
+
+    func body(content: Content) -> some View {
+        if ui.condensedTitles {
+            content.font(Typo.display(size)).tracking(-0.5)
+        } else {
+            content.font(.system(size: size * 0.72, weight: .semibold))
+        }
     }
 }
 

@@ -16,7 +16,7 @@ struct ServersListView: View {
                             .font(.system(size: 34, weight: .light))
                             .foregroundStyle(.secondary)
                         Text("Компьютеры")
-                            .font(Typo.screenTitle)
+                            .displayTitle(34)
                         Text("Управляйте opencode на своём компьютере с телефона: чаты, файлы и модели остаются там.")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)

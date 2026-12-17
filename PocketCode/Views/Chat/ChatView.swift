@@ -11,6 +11,7 @@ struct ChatView: View {
     @EnvironmentObject private var router: Router
     @Environment(\.accent) private var accent
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.ui) private var ui
 
     @State private var draft = ""
     @FocusState private var inputFocused: Bool
@@ -38,7 +39,7 @@ struct ChatView: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 24) {
+                LazyVStack(alignment: .leading, spacing: ui.density.turnSpacing) {
                     ForEach(ChatTurn.build(controller.messages)) { turn in
                         TurnView(turn: turn, actions: turnActions, fontSize: CGFloat(settings.codeFontSize))
                             .id(turn.id)
@@ -50,7 +51,7 @@ struct ChatView: View {
                 .padding(.horizontal, 18)
                 .padding(.top, 12)
                 .padding(.bottom, 8)
-                .environment(\.serifText, settings.serifResponses)
+                .dynamicTypeSize(ui.chatScale.size)
                 .environment(\.openURL, OpenURLAction(handler: openLink))
             }
             .scrollDismissesKeyboard(.interactively)
@@ -262,13 +263,13 @@ struct ChatView: View {
                 ErrorBanner(text: error) { controller.errorBanner = nil }
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
-            if isEmpty && controller.permission == nil {
+            if isEmpty && controller.permission == nil && ui.suggestions {
                 SuggestionChips(inProject: controller.contextServer != nil || !(controller.contextProject?.isGeneral ?? true)) { text in
                     draft = text
                     inputFocused = true
                 }
             }
-            if controller.isRunning && controller.permission == nil {
+            if controller.isRunning && controller.permission == nil && ui.statusRow {
                 AgentStatusBar(state: controller.liveState(), note: controller.retryNote)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
@@ -368,7 +369,7 @@ struct ChatView: View {
 
     @ViewBuilder
     private var contextGauge: some View {
-        if controller.supportsCompaction && controller.contextTokens > 0 && controller.contextWindow > 0 {
+        if ui.contextRing && controller.supportsCompaction && controller.contextTokens > 0 && controller.contextWindow > 0 {
             Menu {
                 Section(contextSummary) {
                     Button {
@@ -849,6 +850,7 @@ struct Composer<MenuContent: View, Chips: View, Trailing: View>: View {
     let onModel: () -> Void
     let onSend: () -> Void
     let onStop: () -> Void
+    @Environment(\.ui) private var ui
 
     private var canSend: Bool {
         !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty
@@ -987,7 +989,9 @@ struct Composer<MenuContent: View, Chips: View, Trailing: View>: View {
         .background {
             ZStack(alignment: .bottom) {
                 Color.surface
-                SpectrumEdge(focused: focused.wrappedValue)
+                if ui.spectrumEdge {
+                    SpectrumEdge(focused: focused.wrappedValue)
+                }
             }
             .clipShape(RoundedRectangle(cornerRadius: Radius.composer))
             .shadow(color: .black.opacity(0.22), radius: 18, y: 8)

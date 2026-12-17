@@ -62,34 +62,116 @@ enum ProjectTemplate: String, CaseIterable, Identifiable {
     }
 }
 
+enum ProjectSort: String, CaseIterable, Identifiable {
+    case recent, name, created, chats
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .recent: return "По активности"
+        case .name: return "По названию"
+        case .created: return "По дате создания"
+        case .chats: return "По числу чатов"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .recent: return "clock"
+        case .name: return "textformat"
+        case .created: return "calendar"
+        case .chats: return "bubble.left.and.bubble.right"
+        }
+    }
+}
+
 @MainActor
 final class ProjectStore: ObservableObject {
     @Published private(set) var projects: [Project] = []
+    @Published var sort: ProjectSort {
+        didSet {
+            UserDefaults.standard.set(sort.rawValue, forKey: "pocketcode.projectSort")
+            projects = Self.sorted(projects, by: sort)
+        }
+    }
     let root: URL
 
     init() {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         root = docs.appendingPathComponent("Projects", isDirectory: true)
+        sort = ProjectSort(rawValue: UserDefaults.standard.string(forKey: "pocketcode.projectSort") ?? "") ?? .recent
         try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         reload()
     }
 
     func reload() {
         let fm = FileManager.default
-        let keys: [URLResourceKey] = [.isDirectoryKey, .contentModificationDateKey]
+        let keys: [URLResourceKey] = [.isDirectoryKey, .contentModificationDateKey, .creationDateKey]
         let urls = (try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles])) ?? []
-        projects = urls.compactMap { url -> Project? in
+        let loaded = urls.compactMap { url -> Project? in
             let values = try? url.resourceValues(forKeys: Set(keys))
             guard values?.isDirectory == true else { return nil }
             let modified = SessionStore.lastActivity(in: url) ?? values?.contentModificationDate ?? Date.distantPast
-            return Project(name: url.lastPathComponent, url: url, sessionCount: SessionStore.count(in: url), modified: modified)
+            var meta = Self.loadMeta(url)
+            if meta.createdAt == nil { meta.createdAt = values?.creationDate }
+            return Project(name: url.lastPathComponent, url: url, sessionCount: SessionStore.count(in: url), modified: modified, meta: meta)
         }
-        .sorted { $0.modified > $1.modified }
+        projects = Self.sorted(loaded, by: sort)
+    }
+
+    /// Pinned projects first, then by the chosen order.
+    static func sorted(_ items: [Project], by sort: ProjectSort) -> [Project] {
+        items.sorted { a, b in
+            if a.meta.pinned != b.meta.pinned { return a.meta.pinned }
+            switch sort {
+            case .recent: return a.modified > b.modified
+            case .name: return a.name.localizedStandardCompare(b.name) == .orderedAscending
+            case .created: return (a.meta.createdAt ?? .distantPast) > (b.meta.createdAt ?? .distantPast)
+            case .chats: return a.sessionCount > b.sessionCount
+            }
+        }
     }
 
     func project(named name: String) -> Project? {
         projects.first { $0.name == name }
     }
+
+    /// The freshest copy of a project (after a rename, pin or meta change elsewhere).
+    func current(_ project: Project) -> Project {
+        projects.first { $0.url.standardizedFileURL.path == project.url.standardizedFileURL.path } ?? project
+    }
+
+    // MARK: Meta
+
+    private static func metaURL(_ project: URL) -> URL {
+        project.appendingPathComponent(".pocketcode/project.json")
+    }
+
+    static func loadMeta(_ project: URL) -> ProjectMeta {
+        guard let data = try? Data(contentsOf: metaURL(project)),
+              let meta = try? JSONDecoder().decode(ProjectMeta.self, from: data) else { return ProjectMeta() }
+        return meta
+    }
+
+    @discardableResult
+    func updateMeta(_ project: Project, _ change: (inout ProjectMeta) -> Void) -> Project {
+        var meta = Self.loadMeta(project.url)
+        if meta.createdAt == nil { meta.createdAt = project.meta.createdAt ?? Date() }
+        change(&meta)
+        let url = Self.metaURL(project.url)
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if let data = try? JSONEncoder().encode(meta) { try? data.write(to: url, options: .atomic) }
+        reload()
+        return current(project)
+    }
+
+    func togglePin(_ project: Project) {
+        updateMeta(project) { $0.pinned.toggle() }
+        Haptics.selection()
+    }
+
+    // MARK: Files
 
     static func sanitize(_ name: String) -> String {
         let bad = CharacterSet(charactersIn: "/\\:?*\"<>|")
@@ -120,7 +202,8 @@ final class ProjectStore: ObservableObject {
             try content.write(to: file, atomically: true, encoding: .utf8)
         }
         reload()
-        return project(named: url.lastPathComponent) ?? Project(name: url.lastPathComponent, url: url, sessionCount: 0, modified: Date())
+        let made = project(named: url.lastPathComponent) ?? Project(name: url.lastPathComponent, url: url, sessionCount: 0, modified: Date())
+        return updateMeta(made) { $0.createdAt = Date() }
     }
 
     func delete(_ project: Project) {
@@ -130,10 +213,37 @@ final class ProjectStore: ObservableObject {
 
     @discardableResult
     func rename(_ project: Project, to newName: String) throws -> Project {
-        let dest = uniqueURL(for: newName)
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, Self.sanitize(trimmed) != project.name else { return project }
+        let dest = uniqueURL(for: trimmed)
         try FileManager.default.moveItem(at: project.url, to: dest)
         reload()
         return self.project(named: dest.lastPathComponent) ?? project
+    }
+
+    /// Copies the project's files and settings, without its chats.
+    @discardableResult
+    func duplicate(_ project: Project) throws -> Project {
+        let dest = uniqueURL(for: "\(project.name) копия")
+        try FileManager.default.copyItem(at: project.url, to: dest)
+        try? FileManager.default.removeItem(at: SessionStore.dir(dest))
+        reload()
+        let copy = self.project(named: dest.lastPathComponent) ?? project
+        return updateMeta(copy) {
+            $0.createdAt = Date()
+            $0.pinned = false
+        }
+    }
+
+    /// Deletes every chat of the project; its files stay.
+    func clearChats(_ project: Project) {
+        try? FileManager.default.removeItem(at: SessionStore.dir(project.url))
+        reload()
+    }
+
+    /// The agent reads these instructions on every request (see AgentPrompt).
+    static func instructionsURL(_ project: URL) -> URL {
+        project.appendingPathComponent("AGENTS.md")
     }
 
     @discardableResult
@@ -217,6 +327,14 @@ enum SessionStore {
     static func count(in project: URL) -> Int {
         let urls = (try? FileManager.default.contentsOfDirectory(atPath: dir(project).path)) ?? []
         return urls.filter { $0.hasSuffix(".json") }.count
+    }
+
+    /// Renames a chat in place.
+    static func rename(_ id: String, project: URL, to title: String) {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, var session = load(project, id: id) else { return }
+        session.title = trimmed
+        save(session, project: project)
     }
 
     static func lastActivity(in project: URL) -> Date? {

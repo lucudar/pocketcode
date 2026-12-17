@@ -30,6 +30,8 @@ final class SettingsStore: ObservableObject {
     @Published var notifyOnFinish: Bool { didSet { save(); applyRuntimeFlags() } }
     @Published var codeFontSize: Double { didSet { save() } }
     @Published var serifResponses: Bool { didSet { save() } }
+    /// Everything about how the interface looks.
+    @Published var ui: InterfacePrefs { didSet { save(); applyInterface() } }
     @Published var githubToken: String { didSet { Keychain.set(githubToken, for: "github.token") } }
 
     private struct Persisted: Codable {
@@ -55,6 +57,7 @@ final class SettingsStore: ObservableObject {
         var serifResponses: Bool?
         /// Replaces `serifResponses`: replies are now set in the sans face by default.
         var serifReplies: Bool?
+        var ui: InterfacePrefs?
     }
 
     private static let storageKey = "pocketcode.settings.v1"
@@ -92,9 +95,23 @@ final class SettingsStore: ObservableObject {
         notifyOnFinish = stored.notifyOnFinish ?? true
         codeFontSize = stored.codeFontSize ?? 13
         serifResponses = stored.serifReplies ?? false
+        if let prefs = stored.ui {
+            ui = prefs
+        } else {
+            var prefs = InterfacePrefs()
+            if stored.serifReplies == true { prefs.replyFont = .serif }
+            ui = prefs
+        }
         githubToken = Keychain.get("github.token") ?? ""
         applyRuntimeFlags()
+        Appearance.tone = ui.tone
+        Haptics.enabled = ui.haptics
         LiveActivityCenter.shared.cleanUpStale()
+    }
+
+    private func applyInterface() {
+        Haptics.enabled = ui.haptics
+        Appearance.apply(ui.tone)
     }
 
     private func applyRuntimeFlags() {
@@ -124,7 +141,8 @@ final class SettingsStore: ObservableObject {
             notifyOnFinish: notifyOnFinish,
             codeFontSize: codeFontSize,
             serifResponses: nil,
-            serifReplies: serifResponses
+            serifReplies: serifResponses,
+            ui: ui
         )
         if let data = try? JSONEncoder().encode(p) {
             UserDefaults.standard.set(data, forKey: Self.storageKey)

@@ -10,9 +10,17 @@ struct LocalChatScreen: View {
     var body: some View {
         LocalChatHost(
             project: project,
-            session: SessionStore.load(project.url, id: sessionID) ?? ChatSession.new(id: sessionID, model: settings.defaultModel),
+            session: SessionStore.load(project.url, id: sessionID) ?? newSession(),
             settings: settings
         )
+    }
+
+    /// A new chat starts with the project's own model and prompt, when it has them.
+    private func newSession() -> ChatSession {
+        let meta = ProjectStore.loadMeta(project.url)
+        var session = ChatSession.new(id: sessionID, model: meta.model ?? settings.defaultModel)
+        session.promptID = meta.promptID
+        return session
     }
 }
 

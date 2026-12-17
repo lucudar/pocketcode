@@ -26,7 +26,7 @@ struct ServerView: View {
                             .background(Color.subtleFill, in: RoundedRectangle(cornerRadius: Radius.floating))
                         VStack(alignment: .leading, spacing: 4) {
                             Text(server.name)
-                                .font(Typo.screenTitle)
+                                .displayTitle(34)
                             HStack(spacing: 6) {
                                 StatusDot(online: online)
                                 Text(online == nil ? "Проверка…" : (online == true ? "В сети" : "Нет связи"))
