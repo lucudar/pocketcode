@@ -3,32 +3,61 @@ import UIKit
 
 // MARK: - Accent & appearance
 
+/// The one brand color. Hermes-style: a saturated blue by default, or one of a few picks.
 enum AccentChoice: String, CaseIterable, Codable, Identifiable {
-    case orange, pink, purple, indigo, blue, teal, green
+    // Raw values of older builds stay so stored settings still decode.
+    case blue, purple, pink, red, orange, yellow, green, teal, indigo
 
     var id: String { rawValue }
 
+    static var pickable: [AccentChoice] { [.blue, .purple, .pink, .red, .orange, .yellow, .green, .teal] }
+
+    /// The fill of primary actions, toggles and checked states.
     var color: Color {
         switch self {
-        case .orange: return Color(red: 1.0, green: 0.42, blue: 0.16)
-        case .pink: return .pink
-        case .purple: return .purple
-        case .indigo: return .indigo
-        case .blue: return .blue
-        case .teal: return .teal
-        case .green: return .green
+        case .blue, .indigo: return Color(uiColor: Color.hex(0x0000F2))
+        case .purple: return Color(uiColor: Color.hex(0x6D28D9))
+        case .pink: return Color(uiColor: Color.hex(0xB0124F))
+        case .red: return Color(uiColor: Color.hex(0xC40D0D))
+        case .orange: return Color(uiColor: Color.hex(0xA33F00))
+        case .yellow: return Color(uiColor: Color.hex(0xF2F200))
+        case .green: return Color(uiColor: Color.hex(0x086B36))
+        case .teal: return Color(uiColor: Color.hex(0x00F2F2))
+        }
+    }
+
+    /// Thin marks (links, timers, rings, counts): lighter on dark canvases, as dark as the fill on light ones.
+    var ink: Color {
+        switch self {
+        case .blue, .indigo: return Color.dynamic(light: Color.hex(0x0000F2), dark: Color.hex(0x8585FF))
+        case .purple: return Color.dynamic(light: Color.hex(0x6D28D9), dark: Color.hex(0xB197FC))
+        case .pink: return Color.dynamic(light: Color.hex(0xB0124F), dark: Color.hex(0xFF85B3))
+        case .red: return Color.dynamic(light: Color.hex(0xC40D0D), dark: Color.hex(0xFF7373))
+        case .orange: return Color.dynamic(light: Color.hex(0xA33F00), dark: Color.hex(0xFFA15C))
+        case .yellow: return Color.dynamic(light: Color.hex(0x7A7A00), dark: Color.hex(0xF2F200))
+        case .green: return Color.dynamic(light: Color.hex(0x086B36), dark: Color.hex(0x00F279))
+        case .teal: return Color.dynamic(light: Color.hex(0x007A7A), dark: Color.hex(0x00F2F2))
+        }
+    }
+
+    /// Text and glyphs drawn on `color`.
+    var on: Color {
+        switch self {
+        case .yellow, .teal: return Color(uiColor: Color.hex(0x0B0B24))
+        default: return Color(uiColor: Color.hex(0xF2F2F2))
         }
     }
 
     var title: String {
         switch self {
-        case .orange: return "Оранжевый"
-        case .pink: return "Розовый"
+        case .blue, .indigo: return "Синий"
         case .purple: return "Фиолетовый"
-        case .indigo: return "Индиго"
-        case .blue: return "Синий"
-        case .teal: return "Бирюзовый"
+        case .pink: return "Розовый"
+        case .red: return "Красный"
+        case .orange: return "Оранжевый"
+        case .yellow: return "Жёлтый"
         case .green: return "Зелёный"
+        case .teal: return "Циан"
         }
     }
 }
@@ -56,7 +85,15 @@ enum AppearanceChoice: String, CaseIterable, Codable, Identifiable {
 }
 
 private struct AccentKey: EnvironmentKey {
-    static let defaultValue: Color = Color.mono
+    static let defaultValue: Color = AccentChoice.blue.color
+}
+
+private struct AccentInkKey: EnvironmentKey {
+    static let defaultValue: Color = AccentChoice.blue.ink
+}
+
+private struct AccentOnKey: EnvironmentKey {
+    static let defaultValue: Color = AccentChoice.blue.on
 }
 
 private struct SerifTextKey: EnvironmentKey {
@@ -64,9 +101,22 @@ private struct SerifTextKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
+    /// The brand fill (primary buttons, toggles, selection).
     var accent: Color {
         get { self[AccentKey.self] }
         set { self[AccentKey.self] = newValue }
+    }
+
+    /// The brand as thin ink on the current canvas.
+    var accentInk: Color {
+        get { self[AccentInkKey.self] }
+        set { self[AccentInkKey.self] = newValue }
+    }
+
+    /// Glyphs on top of the brand fill.
+    var onAccent: Color {
+        get { self[AccentOnKey.self] }
+        set { self[AccentOnKey.self] = newValue }
     }
 
     /// Whether assistant replies are set in a serif face (a calmer reading style).
@@ -76,29 +126,60 @@ extension EnvironmentValues {
     }
 }
 
+extension View {
+    /// Installs the brand color everywhere below.
+    func brand(_ choice: AccentChoice) -> some View {
+        environment(\.accent, choice.color)
+            .environment(\.accentInk, choice.ink)
+            .environment(\.onAccent, choice.on)
+            .tint(choice.ink)
+    }
+}
+
 // MARK: - Colors
 
+// One navy family, layered: canvas → sidebar → stage → cards → floating surfaces.
+// Depth comes from small ink steps and hairlines, not from shadows.
 extension Color {
-    static let groupedBackground = dynamic(light: hex(0xF4F4F4), dark: hex(0x000000))
-    static let cardBackground = dynamic(light: hex(0xFFFFFF), dark: hex(0x111111))
-    static let softFill = dynamic(light: hex(0xF2F2F2), dark: hex(0x141414))
+    /// The window canvas behind grouped screens.
+    static let groupedBackground = dynamic(light: hex(0xF3F3F6), dark: hex(0x0B0B1A))
+    /// Rows grouped into one card.
+    static let cardBackground = dynamic(light: hex(0xFFFFFF), dark: hex(0x14142A))
+    static let softFill = dynamic(light: hex(0xECECF1), dark: hex(0x13132A))
 
-    static let codeBackground = dynamic(light: hex(0xF5F5F5), dark: hex(0x0C0C0C))
+    static let codeBackground = dynamic(light: hex(0xEDEDF2), dark: hex(0x090918))
 
-    // Strictly black and white: neutral grays only, no tinted surfaces.
-    static let appBackground = dynamic(light: hex(0xFFFFFF), dark: hex(0x000000))
-    static let sidebarBackground = dynamic(light: hex(0xF6F6F6), dark: hex(0x0A0A0A))
-    static let surface = dynamic(light: hex(0xFFFFFF), dark: hex(0x141414))
-    static let userBubble = dynamic(light: hex(0xF0F0F0), dark: hex(0x1C1C1C))
-    static let subtleFill = dynamic(light: hex(0xF0F0F0), dark: hex(0x1A1A1A))
-    static let hairline = dynamic(light: UIColor(white: 0, alpha: 0.10), dark: UIColor(white: 1, alpha: 0.12))
+    /// The stage: chat and main screens.
+    static let appBackground = dynamic(light: hex(0xF7F7F9), dark: hex(0x0D0D1C))
+    static let sidebarBackground = dynamic(light: hex(0xEEEEF3), dark: hex(0x0A0A17))
+    /// Floating surfaces: the composer, banners, cards over the transcript.
+    static let surface = dynamic(light: hex(0xFFFFFF), dark: hex(0x171635))
+    /// The user's prompt: a 5% ink wash, no border.
+    static let userBubble = dynamic(light: UIColor(red: 11/255, green: 11/255, blue: 36/255, alpha: 0.06), dark: UIColor(white: 0.95, alpha: 0.06))
+    static let subtleFill = dynamic(light: UIColor(red: 11/255, green: 11/255, blue: 36/255, alpha: 0.06), dark: UIColor(white: 0.95, alpha: 0.07))
+    /// Dividers and quiet strokes (ink 10%).
+    static let hairline = dynamic(light: UIColor(red: 11/255, green: 11/255, blue: 36/255, alpha: 0.10), dark: UIColor(white: 0.95, alpha: 0.10))
+    /// Strokes of controls (ink 18%).
+    static let strokeControl = dynamic(light: UIColor(red: 11/255, green: 11/255, blue: 36/255, alpha: 0.18), dark: UIColor(white: 0.95, alpha: 0.18))
 
-    /// The one accent of the app: black in light mode, white in dark mode.
-    static let mono = dynamic(light: hex(0x000000), dark: hex(0xFFFFFF))
+    /// Primary ink: navy on light, off-white on dark.
+    static let ink = dynamic(light: hex(0x0B0B24), dark: hex(0xF2F2F2))
+    static let inkSecondary = dynamic(light: UIColor(red: 11/255, green: 11/255, blue: 36/255, alpha: 0.72), dark: UIColor(white: 0.95, alpha: 0.70))
+    static let inkTertiary = dynamic(light: UIColor(red: 11/255, green: 11/255, blue: 36/255, alpha: 0.56), dark: UIColor(white: 0.95, alpha: 0.50))
+
+    /// The high-contrast call to action (send/stop): ink 90% with the card color as its glyph.
+    static let mono = dynamic(light: UIColor(red: 11/255, green: 11/255, blue: 36/255, alpha: 0.92), dark: UIColor(white: 0.95, alpha: 0.92))
     /// Text and icons drawn on top of `mono`.
-    static let onMono = dynamic(light: hex(0xFFFFFF), dark: hex(0x000000))
-    /// Switches: a white track would hide the white knob in dark mode.
-    static let toggleTint = dynamic(light: hex(0x000000), dark: hex(0x8E8E93))
+    static let onMono = dynamic(light: hex(0xFFFFFF), dark: hex(0x171635))
+    /// Switches take the brand fill.
+    static let toggleTint = Color(uiColor: hex(0x0000F2))
+
+    /// Live / online / done.
+    static let statusLive = dynamic(light: hex(0x0F6D4A), dark: hex(0x00F279))
+    /// Pending / warning.
+    static let statusPending = dynamic(light: hex(0xA34F00), dark: hex(0xF27900))
+    /// Explicit failures only.
+    static let statusDanger = dynamic(light: hex(0xA22A20), dark: hex(0xFF7373))
 
     static func dynamic(light: UIColor, dark: UIColor) -> Color {
         Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? dark : light })
@@ -114,8 +195,22 @@ extension Color {
     }
 }
 
+/// Corner radii: small and squared, as in Hermes.
+enum Radius {
+    static let chip: CGFloat = 2
+    static let control: CGFloat = 3
+    static let card: CGFloat = 4
+    static let surface: CGFloat = 6
+    static let floating: CGFloat = 8
+    static let panel: CGFloat = 9
+    static let composer: CGFloat = 12
+    static let tile: CGFloat = 12
+}
+
 enum Palette {
-    static let tiles: [Color] = [Color.mono]
+    /// Agent/project tiles: the brand picks as flat squares.
+    private static let tileHexes: [UInt32] = [0x0000F2, 0x6D28D9, 0xB0124F, 0xC40D0D, 0xA33F00, 0x086B36, 0x007A8A]
+    static let tiles: [Color] = tileHexes.map { Color(uiColor: Color.hex($0)) }
 
     static func color(for name: String) -> Color {
         let sum = name.unicodeScalars.reduce(0) { $0 &+ Int($1.value) }
@@ -218,9 +313,9 @@ struct GlassBackground<S: Shape>: ViewModifier {
 
     private func fallback(_ content: Content) -> some View {
         content
-            .background(.regularMaterial, in: shape)
-            .overlay(shape.stroke(Color.primary.opacity(0.08), lineWidth: 0.5))
-            .shadow(color: .black.opacity(0.08), radius: 12, y: 4)
+            .background(Color.surface, in: shape)
+            .overlay(shape.stroke(Color.hairline, lineWidth: 0.5))
+            .shadow(color: .black.opacity(0.18), radius: 14, y: 6)
     }
 }
 
@@ -229,7 +324,7 @@ extension View {
         modifier(GlassBackground(shape: shape, interactive: interactive))
     }
 
-    func card(cornerRadius: CGFloat = 16) -> some View {
+    func card(cornerRadius: CGFloat = Radius.panel) -> some View {
         background(Color.cardBackground, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
     }
 }
@@ -270,14 +365,57 @@ enum Typo {
         .system(style, design: serif ? .serif : .default)
     }
 
-    static let greeting = Font.system(size: 30, weight: .regular, design: .serif)
-    static let screenTitle = Font.system(size: 28, weight: .semibold, design: .serif)
+    /// The condensed light display face: only for H1s, panel titles and the wordmark.
+    static func display(_ size: CGFloat) -> Font {
+        .system(size: size, weight: .light).width(.compressed)
+    }
+
+    static let greeting = display(40)
+    static let screenTitle = display(34)
+    /// Uppercase status chips and section captions.
+    static let caption = Font.system(size: 11, weight: .medium)
 }
 
 extension View {
-    /// Warm background for lists and forms instead of the default grouped gray.
+    /// Navy stage behind lists and forms instead of the default grouped gray.
     func warmBackground() -> some View {
         scrollContentBackground(.hidden)
             .background(Color.appBackground.ignoresSafeArea())
+    }
+
+    /// A display title with Hermes' tight tracking.
+    func displayTitle(_ size: CGFloat = 34) -> some View {
+        font(Typo.display(size)).tracking(-0.5)
+    }
+}
+
+/// Uppercase label chip, like DEFAULT / RUNNING.
+struct StatusChip: View {
+    let text: String
+    var tint: Color? = nil
+    @Environment(\.accent) private var accent
+
+    var body: some View {
+        Text(text.uppercased())
+            .font(.system(size: 10, weight: .semibold))
+            .tracking(0.6)
+            .foregroundStyle(tint ?? Color.inkSecondary)
+            .padding(.horizontal, 5)
+            .frame(height: 18)
+            .background((tint ?? accent).opacity(tint == nil ? 0.22 : 0.14), in: RoundedRectangle(cornerRadius: Radius.chip))
+    }
+}
+
+/// Section caption in small uppercase, tracked out.
+struct SectionCaption: View {
+    let text: String
+
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text.uppercased())
+            .font(Typo.caption)
+            .tracking(0.8)
+            .foregroundStyle(Color.inkTertiary)
     }
 }

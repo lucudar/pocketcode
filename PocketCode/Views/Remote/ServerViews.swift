@@ -15,7 +15,7 @@ struct ServerView: View {
     @State private var creating = false
 
     var body: some View {
-        List {
+        NavyList {
             Section {
                 VStack(alignment: .leading, spacing: 16) {
                     HStack(spacing: 14) {
@@ -23,7 +23,7 @@ struct ServerView: View {
                             .font(.system(size: 22, weight: .light))
                             .foregroundStyle(.secondary)
                             .frame(width: 56, height: 56)
-                            .background(Color.subtleFill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .background(Color.subtleFill, in: RoundedRectangle(cornerRadius: Radius.floating))
                         VStack(alignment: .leading, spacing: 4) {
                             Text(server.name)
                                 .font(Typo.screenTitle)
@@ -91,7 +91,7 @@ struct ServerView: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .listRowBackground(Color.surface)
+                    .listRowBackground(Color.cardBackground)
                     .swipeActions(edge: .trailing) {
                         Button(role: .destructive) {
                             Task { await delete(session) }
@@ -189,7 +189,7 @@ struct ServerEditView: View {
     }
 
     var body: some View {
-        Form {
+        NavyForm {
             Section {
                 TextField("Название", text: $draft.name)
                 TextField("http://192.168.1.10:4096", text: $draft.url)
@@ -225,7 +225,7 @@ struct ServerEditView: View {
                             ProgressView()
                         } else if let testResult {
                             Image(systemName: testResult ? "checkmark.circle.fill" : "xmark.circle.fill")
-                                .foregroundStyle(testResult ? Color.green : Color.red)
+                                .foregroundStyle(testResult ? Color.statusLive : Color.statusDanger)
                         }
                     }
                 }
@@ -240,7 +240,7 @@ struct ServerEditView: View {
                         .font(.caption.monospaced())
                         .padding(8)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color.codeBackground, in: RoundedRectangle(cornerRadius: 8))
+                        .background(Color.codeBackground, in: RoundedRectangle(cornerRadius: Radius.card))
                         .textSelection(.enabled)
                     Text("3. Укажите здесь IP компьютера и порт 4096.")
                 }
@@ -299,12 +299,12 @@ struct RemoteFilesView: View {
     @State private var errorText: String?
 
     var body: some View {
-        List {
+        NavyList {
             if loading && nodes.isEmpty {
                 HStack { Spacer(); ProgressView(); Spacer() }
             }
             if let errorText {
-                Text(errorText).font(.footnote).foregroundStyle(.red)
+                Text(errorText).font(.footnote).foregroundStyle(Color.statusDanger)
             }
             ForEach(nodes) { node in
                 NavigationLink(value: node.isDirectory ? Route.remoteFiles(server, node.path) : Route.remoteFile(server, node.path)) {

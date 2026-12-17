@@ -26,7 +26,7 @@ struct ProjectsListView: View {
     }
 
     var body: some View {
-        List {
+        NavyList {
             if projects.projects.isEmpty {
                 Section {
                     VStack(spacing: 14) {
@@ -46,8 +46,8 @@ struct ProjectsListView: View {
                                 .font(.subheadline.weight(.medium))
                                 .padding(.horizontal, 18)
                                 .padding(.vertical, 10)
-                                .background(Color.surface, in: Capsule())
-                                .overlay(Capsule().stroke(Color.hairline, lineWidth: 1))
+                                .background(Color.surface, in: RoundedRectangle(cornerRadius: Radius.control))
+                                .overlay(RoundedRectangle(cornerRadius: Radius.control).stroke(Color.hairline, lineWidth: 1))
                         }
                         .padding(.top, 4)
                     }
@@ -61,7 +61,7 @@ struct ProjectsListView: View {
                         NavigationLink(value: Route.project(project)) {
                             ProjectRow(project: project)
                         }
-                        .listRowBackground(Color.surface)
+                        .listRowBackground(Color.cardBackground)
                         .swipeActions(edge: .trailing) {
                             Button(role: .destructive) { projectToDelete = project } label: {
                                 Label("Удалить", systemImage: "trash")
@@ -182,7 +182,7 @@ struct ProjectRow: View {
                 .font(.system(size: 17))
                 .foregroundStyle(.secondary)
                 .frame(width: 38, height: 38)
-                .background(Color.subtleFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .background(Color.subtleFill, in: RoundedRectangle(cornerRadius: Radius.surface))
             VStack(alignment: .leading, spacing: 2) {
                 Text(project.name)
                     .font(.body.weight(.medium))

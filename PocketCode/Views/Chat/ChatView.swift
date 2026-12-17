@@ -201,8 +201,8 @@ struct ChatView: View {
                 } label: {
                     HStack(spacing: 4) {
                         Text(controller.title)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.primary)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(Color.ink)
                             .lineLimit(1)
                         Image(systemName: "chevron.down")
                             .font(.system(size: 9, weight: .bold))
@@ -624,6 +624,7 @@ struct ChatGreeting: View {
     let needsSetup: Bool
     let onSetup: () -> Void
     @Environment(\.accent) private var accent
+    @Environment(\.onAccent) private var onAccent
 
     private var greeting: String {
         switch Calendar.current.component(.hour, from: Date()) {
@@ -635,25 +636,24 @@ struct ChatGreeting: View {
     }
 
     var body: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "sparkle")
-                .font(.system(size: 30, weight: .medium))
-                .foregroundStyle(.primary)
+        VStack(spacing: 10) {
+            BrandPixel(size: 10, pulsing: false)
+                .padding(.bottom, 6)
             Text(greeting)
-                .font(Typo.greeting)
-                .foregroundStyle(.primary)
+                .displayTitle(44)
+                .foregroundStyle(Color.ink)
             Text(subtitle)
-                .font(.body)
-                .foregroundStyle(.secondary)
+                .font(.system(.footnote, design: .monospaced))
+                .foregroundStyle(Color.inkTertiary)
                 .lineLimit(2)
             if needsSetup {
                 Button(action: onSetup) {
                     Label("Подключить модель", systemImage: "key")
                         .font(.subheadline.weight(.medium))
+                        .foregroundStyle(onAccent)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 10)
-                        .background(Color.surface, in: Capsule())
-                        .overlay(Capsule().stroke(Color.hairline, lineWidth: 1))
+                        .background(accent, in: RoundedRectangle(cornerRadius: Radius.control))
                 }
                 .buttonStyle(PressableStyle())
                 .padding(.top, 8)
@@ -701,11 +701,11 @@ struct SuggestionChips: View {
                     } label: {
                         Label(item.title, systemImage: item.icon)
                             .font(.subheadline)
-                            .foregroundStyle(.primary)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 9)
-                            .background(Color.surface, in: Capsule())
-                            .overlay(Capsule().stroke(Color.hairline, lineWidth: 1))
+                            .foregroundStyle(Color.inkSecondary)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(Color.subtleFill, in: RoundedRectangle(cornerRadius: Radius.surface))
+                            .overlay(RoundedRectangle(cornerRadius: Radius.surface).stroke(Color.hairline, lineWidth: 1))
                     }
                     .buttonStyle(PressableStyle())
                 }
@@ -737,12 +737,12 @@ struct ChipLabel: View {
                     .opacity(0.6)
             }
         }
-        .font(.caption.weight(tint == nil ? .regular : .semibold))
-        .foregroundStyle(tint ?? Color.secondary)
-        .padding(.horizontal, 9)
-        .frame(height: 26)
-        .background(Color.subtleFill, in: Capsule())
-        .overlay(Capsule().stroke(tint == nil ? Color.clear : Color.hairline, lineWidth: 1))
+        .font(.caption.weight(tint == nil ? .regular : .medium))
+        .foregroundStyle(tint == nil ? Color.inkSecondary : Color.ink)
+        .padding(.horizontal, 8)
+        .frame(height: 24)
+        .background(Color.subtleFill, in: RoundedRectangle(cornerRadius: Radius.control))
+        .overlay(RoundedRectangle(cornerRadius: Radius.control).stroke(tint == nil ? Color.clear : Color.strokeControl, lineWidth: 1))
         .fixedSize()
     }
 }
@@ -762,50 +762,74 @@ struct ChipButton: View {
     }
 }
 
-/// What the agent is doing right now, shown above the composer while it works.
+/// What the agent is doing right now, shown above the composer while it works:
+/// a quiet "working" row with a braille spinner, and a brand-ink timer beside the brand pixel.
 struct AgentStatusBar: View {
     let state: AgentActivityAttributes.ContentState
     let note: String?
+    @Environment(\.accentInk) private var accentInk
 
     var body: some View {
         HStack(spacing: 8) {
             Group {
                 if state.phase == .waiting {
                     Image(systemName: "hand.raised")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Color.statusPending)
                 } else if state.phase == .retrying {
                     Image(systemName: "wifi.exclamationmark")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Color.statusPending)
                 } else {
-                    ProgressView().controlSize(.mini)
+                    BrailleSpinner(size: 13)
                 }
             }
-            .font(.system(size: 11, weight: .semibold))
             .frame(width: 14)
             Text(note ?? state.action)
                 .font(.footnote)
-                .foregroundStyle(.primary)
+                .foregroundStyle(Color.inkTertiary)
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .contentTransition(.opacity)
-                .modifier(Shimmer(active: state.phase != .retrying))
             Spacer(minLength: 6)
             if state.steps > 0 {
                 Text("\(state.steps) " + ActionSummary.plural(state.steps, "шаг", "шага", "шагов"))
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.inkTertiary)
                     .monospacedDigit()
             }
+            BrandPixel(size: 5)
             Text(timerInterval: state.startedAt...Date.distantFuture, countsDown: false)
                 .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
+                .foregroundStyle(accentInk)
                 .frame(minWidth: 34, alignment: .trailing)
                 .fixedSize()
         }
-        .padding(.horizontal, 12)
-        .frame(height: 30)
-        .background(Color.surface, in: Capsule())
-        .overlay(Capsule().stroke(Color.hairline, lineWidth: 1))
+        .padding(.horizontal, 14)
+        .frame(height: 24)
         .frame(maxWidth: 760)
         .animation(.snappy, value: state.action)
+    }
+}
+
+/// The 2px gradient under the composer card: brand → red → yellow.
+struct SpectrumEdge: View {
+    var focused: Bool
+    @Environment(\.accent) private var accent
+
+    var body: some View {
+        LinearGradient(
+            stops: [
+                .init(color: accent, location: 0),
+                .init(color: Color(uiColor: Color.hex(0xAA1515)), location: 0.84),
+                .init(color: Color(uiColor: Color.hex(0xDDD61C)), location: 1),
+            ],
+            startPoint: .leading,
+            endPoint: .trailing
+        )
+        .frame(height: 2)
+        .opacity(focused ? 0.8 : 0.4)
+        .animation(.easeOut(duration: 0.18), value: focused)
     }
 }
 
@@ -844,7 +868,7 @@ struct Composer<MenuContent: View, Chips: View, Trailing: View>: View {
                             .font(.system(size: 10, weight: .bold))
                             .foregroundStyle(.secondary)
                             .frame(width: 22, height: 22)
-                            .background(Color.subtleFill, in: Circle())
+                            .background(Color.subtleFill, in: RoundedRectangle(cornerRadius: Radius.control))
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Отменить изменение")
@@ -863,7 +887,7 @@ struct Composer<MenuContent: View, Chips: View, Trailing: View>: View {
                                         .resizable()
                                         .scaledToFill()
                                         .frame(width: 64, height: 64)
-                                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                        .clipShape(RoundedRectangle(cornerRadius: Radius.surface))
                                 } else {
                                     FileChip(name: item.name, detail: Fmt.bytes(item.data.count))
                                         .frame(height: 64)
@@ -900,7 +924,7 @@ struct Composer<MenuContent: View, Chips: View, Trailing: View>: View {
             TextField("Сообщение", text: $text, axis: .vertical)
                 .lineLimit(1...8)
                 .focused(focused)
-                .font(.body)
+                .font(.system(size: 16))
                 .padding(.horizontal, 6)
                 .padding(.top, attachments.isEmpty && !hasChips ? 4 : 0)
 
@@ -909,11 +933,11 @@ struct Composer<MenuContent: View, Chips: View, Trailing: View>: View {
                     menu()
                 } label: {
                     Image(systemName: "plus")
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(.primary)
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(Color.ink)
                         .frame(width: 32, height: 32)
-                        .overlay(Circle().stroke(Color.hairline, lineWidth: 1))
-                        .contentShape(Circle())
+                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.strokeControl, lineWidth: 1))
+                        .contentShape(Rectangle())
                 }
                 .menuStyle(.button)
                 .buttonStyle(.plain)
@@ -932,8 +956,8 @@ struct Composer<MenuContent: View, Chips: View, Trailing: View>: View {
                         Image(systemName: "chevron.down")
                             .font(.system(size: 8, weight: .bold))
                     }
-                    .font(.footnote.weight(.medium))
-                    .foregroundStyle(.secondary)
+                    .font(.system(.footnote, design: .monospaced))
+                    .foregroundStyle(Color.inkSecondary)
                     .padding(.horizontal, 6)
                     .frame(height: 32)
                     .contentShape(Rectangle())
@@ -946,7 +970,7 @@ struct Composer<MenuContent: View, Chips: View, Trailing: View>: View {
                 } label: {
                     Image(systemName: isRunning ? "stop.fill" : (editingLabel == nil ? "arrow.up" : "checkmark"))
                         .font(.system(size: isRunning ? 12 : 15, weight: .bold))
-                        .foregroundStyle(isRunning || canSend ? Color.onMono : Color.secondary)
+                        .foregroundStyle(isRunning || canSend ? Color.onMono : Color.inkTertiary)
                         .frame(width: 32, height: 32)
                         .background(
                             Circle().fill(isRunning || canSend ? Color.mono : Color.subtleFill)
@@ -959,13 +983,15 @@ struct Composer<MenuContent: View, Chips: View, Trailing: View>: View {
                 .animation(.snappy, value: canSend)
             }
         }
-        .padding(10)
-        .background(Color.surface, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .stroke(Color.hairline, lineWidth: 1)
-        )
-        .shadow(color: .black.opacity(0.06), radius: 14, y: 4)
+        .padding(12)
+        .background {
+            ZStack(alignment: .bottom) {
+                Color.surface
+                SpectrumEdge(focused: focused.wrappedValue)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: Radius.composer))
+            .shadow(color: .black.opacity(0.22), radius: 18, y: 8)
+        }
         .animation(.snappy, value: attachments)
         .animation(.snappy, value: editingLabel)
     }
@@ -980,7 +1006,7 @@ struct ErrorBanner: View {
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: "exclamationmark.circle")
-                .foregroundStyle(.primary)
+                .foregroundStyle(Color.statusDanger)
             Text(text)
                 .font(.footnote)
                 .lineLimit(4)
@@ -993,8 +1019,8 @@ struct ErrorBanner: View {
             .buttonStyle(.plain)
         }
         .padding(12)
-        .background(Color.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.hairline, lineWidth: 1))
+        .background(Color.surface, in: RoundedRectangle(cornerRadius: Radius.floating))
+        .overlay(RoundedRectangle(cornerRadius: Radius.floating).stroke(Color.statusDanger.opacity(0.35), lineWidth: 1))
         .frame(maxWidth: 760)
     }
 }
@@ -1003,9 +1029,14 @@ struct PermissionCard: View {
     let request: PermissionRequest
     let respond: (String) -> Void
     @Environment(\.accent) private var accent
+    @Environment(\.onAccent) private var onAccent
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                StatusChip(text: "Разрешение", tint: .statusPending)
+                Spacer()
+            }
             Text(request.title)
                 .font(.subheadline.weight(.semibold))
             if let detail = request.detail {
@@ -1025,17 +1056,18 @@ struct PermissionCard: View {
                 Button {
                     respond("once")
                 } label: {
-                    Text("Разрешить").foregroundStyle(Color.onMono)
+                    Text("Разрешить").foregroundStyle(onAccent)
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(Color.mono)
+                .tint(accent)
             }
             .controlSize(.small)
+            .buttonBorderShape(.roundedRectangle(radius: Radius.control))
         }
         .padding(14)
-        .background(Color.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color.hairline, lineWidth: 1))
-        .shadow(color: .black.opacity(0.06), radius: 12, y: 4)
+        .background(Color.surface, in: RoundedRectangle(cornerRadius: Radius.floating))
+        .overlay(RoundedRectangle(cornerRadius: Radius.floating).stroke(Color.hairline, lineWidth: 1))
+        .shadow(color: .black.opacity(0.2), radius: 14, y: 6)
         .frame(maxWidth: 760)
     }
 }

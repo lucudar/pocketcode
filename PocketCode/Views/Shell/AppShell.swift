@@ -120,7 +120,7 @@ struct AppShell: View {
                     .overlay {
                         if progress > 0 {
                             Color.black
-                                .opacity(0.16 * progress)
+                                .opacity(0.32 * progress)
                                 .ignoresSafeArea()
                                 .onTapGesture { shell.setSidebar(false) }
                                 .gesture(closeDrag(width: width))
@@ -224,6 +224,12 @@ struct CurrentChatView: View {
 
 // MARK: - Sidebar
 
+private struct RecentGroup: Identifiable {
+    let id: String
+    let project: Project
+    var chats: [RecentChat]
+}
+
 struct SidebarView: View {
     @EnvironmentObject private var shell: Shell
     @EnvironmentObject private var router: Router
@@ -237,33 +243,55 @@ struct SidebarView: View {
         return shell.recents.filter { $0.title.lowercased().contains(q) || $0.project.name.lowercased().contains(q) }
     }
 
+    /// Chats nested under their project, the most recently active project first.
+    private var groups: [RecentGroup] {
+        var result: [RecentGroup] = []
+        var index: [String: Int] = [:]
+        for chat in filtered {
+            let key = chat.project.url.path
+            if let i = index[key] {
+                result[i].chats.append(chat)
+            } else {
+                index[key] = result.count
+                result.append(RecentGroup(id: key, project: chat.project, chats: [chat]))
+            }
+        }
+        return result
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("PocketCode")
-                .font(.system(size: 24, weight: .semibold, design: .serif))
-                .padding(.horizontal, 20)
-                .padding(.top, 12)
-                .padding(.bottom, 14)
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("PocketCode")
+                    .displayTitle(30)
+                    .foregroundStyle(Color.ink)
+                BrandPixel(size: 6, pulsing: false)
+                Spacer()
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 12)
+            .padding(.bottom, 14)
 
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.inkTertiary)
                 TextField("Поиск по чатам", text: $query)
                     .submitLabel(.search)
                 if !query.isEmpty {
                     Button { query = "" } label: {
-                        Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary)
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(Color.inkTertiary)
                     }
                     .buttonStyle(.plain)
                 }
             }
             .font(.subheadline)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .background(Color.subtleFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .padding(.horizontal, 10)
+            .frame(height: 36)
+            .background(Color.subtleFill, in: RoundedRectangle(cornerRadius: Radius.control))
+            .overlay(RoundedRectangle(cornerRadius: Radius.control).stroke(Color.hairline, lineWidth: 1))
             .padding(.horizontal, 14)
 
-            VStack(spacing: 2) {
+            VStack(spacing: 0) {
                 SidebarRow(icon: "square.and.pencil", title: "Новый чат") {
                     shell.newChat(in: Workspace.general)
                 }
@@ -273,33 +301,47 @@ struct SidebarView: View {
             .padding(.horizontal, 8)
             .padding(.top, 10)
 
-            Text("Недавние")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(.secondary)
+            SectionCaption("Чаты")
                 .padding(.horizontal, 20)
-                .padding(.top, 20)
-                .padding(.bottom, 6)
+                .padding(.top, 18)
+                .padding(.bottom, 4)
 
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 1) {
+                LazyVStack(alignment: .leading, spacing: 0) {
                     if filtered.isEmpty {
                         Text(query.isEmpty ? "Здесь появятся ваши чаты" : "Ничего не найдено")
                             .font(.subheadline)
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(Color.inkTertiary)
                             .padding(.horizontal, 12)
                             .padding(.vertical, 8)
                     }
-                    ForEach(filtered) { chat in
-                        RecentRow(chat: chat, selected: shell.isCurrent(chat)) {
-                            shell.open(.local(chat.project, chat.sessionID))
+                    ForEach(groups) { group in
+                        ProjectHeaderRow(project: group.project, count: group.chats.count) {
+                            shell.newChat(in: group.project)
                         }
-                        .contextMenu {
-                            Button(role: .destructive) {
-                                shell.delete(chat, projects: projects.projects)
-                            } label: {
-                                Label("Удалить чат", systemImage: "trash")
+                        VStack(alignment: .leading, spacing: 0) {
+                            ForEach(group.chats) { chat in
+                                RecentRow(chat: chat, selected: shell.isCurrent(chat)) {
+                                    shell.open(.local(chat.project, chat.sessionID))
+                                }
+                                .contextMenu {
+                                    Button(role: .destructive) {
+                                        shell.delete(chat, projects: projects.projects)
+                                    } label: {
+                                        Label("Удалить чат", systemImage: "trash")
+                                    }
+                                }
                             }
                         }
+                        // The 1px indentation guide of nested chats.
+                        .overlay(alignment: .leading) {
+                            Rectangle()
+                                .fill(Color.ink.opacity(0.2))
+                                .frame(width: 1)
+                                .padding(.leading, 21)
+                                .padding(.vertical, 2)
+                        }
+                        .padding(.bottom, 6)
                     }
                 }
                 .padding(.horizontal, 8)
@@ -309,20 +351,22 @@ struct SidebarView: View {
 
             Rectangle()
                 .fill(Color.hairline)
-                .frame(height: 0.5)
+                .frame(height: 1)
 
             Button {
                 navigate(.settings)
             } label: {
-                HStack(spacing: 12) {
+                HStack(spacing: 10) {
                     Image(systemName: "gearshape")
-                        .font(.system(size: 15, weight: .medium))
-                        .frame(width: 34, height: 34)
-                        .background(Color.subtleFill, in: Circle())
+                        .font(.system(size: 14, weight: .medium))
+                        .frame(width: 28, height: 28)
+                        .background(Color.subtleFill, in: RoundedRectangle(cornerRadius: Radius.card))
+                        .overlay(RoundedRectangle(cornerRadius: Radius.card).stroke(Color.hairline, lineWidth: 0.5))
                     Text("Настройки")
+                        .font(.subheadline)
                     Spacer()
                 }
-                .foregroundStyle(.primary)
+                .foregroundStyle(Color.ink)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
                 .contentShape(Rectangle())
@@ -342,54 +386,93 @@ struct SidebarView: View {
 private struct SidebarRow: View {
     let icon: String
     let title: String
-    var tint: Color = .primary
+    var tint: Color = Color.inkSecondary
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 12) {
+            HStack(spacing: 10) {
                 Image(systemName: icon)
-                    .font(.system(size: 17, weight: .regular))
+                    .font(.system(size: 15, weight: .regular))
                     .foregroundStyle(tint)
                     .frame(width: 26)
                 Text(title)
-                    .foregroundStyle(.primary)
+                    .font(.subheadline)
+                    .foregroundStyle(Color.ink)
                 Spacer()
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
+            .padding(.horizontal, 10)
+            .frame(height: 38)
             .contentShape(Rectangle())
         }
         .buttonStyle(SidebarButtonStyle())
     }
 }
 
-private struct RecentRow: View {
-    let chat: RecentChat
-    let selected: Bool
+/// A project ("agent") row: a 20px colored tile and the name; tapping it starts a chat there.
+private struct ProjectHeaderRow: View {
+    let project: Project
+    let count: Int
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(chat.title)
-                    .font(.body)
-                    .foregroundStyle(.primary)
+            HStack(spacing: 10) {
+                if project.isGeneral {
+                    Image(systemName: "bubble.left")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(Color(uiColor: Color.hex(0xF2F2F2)))
+                        .frame(width: 20, height: 20)
+                        .background(Palette.tiles[0], in: RoundedRectangle(cornerRadius: Radius.card))
+                } else {
+                    LetterTile(name: project.name, size: 20)
+                }
+                Text(project.isGeneral ? "Без проекта" : project.name)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(Color.ink)
                     .lineLimit(1)
-                if !chat.project.isGeneral {
-                    Text(chat.project.name)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                Spacer(minLength: 6)
+                Text("\(count)")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(Color.inkTertiary)
+                Image(systemName: "plus")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Color.inkTertiary)
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(SidebarButtonStyle())
+        .accessibilityHint("Новый чат в проекте")
+    }
+}
+
+/// A nested chat row: 31px, selection brightens only the name.
+private struct RecentRow: View {
+    let chat: RecentChat
+    let selected: Bool
+    let action: () -> Void
+    @Environment(\.accent) private var accent
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Text(chat.title)
+                    .font(.subheadline.weight(selected ? .medium : .regular))
+                    .foregroundStyle(selected ? Color.ink : Color.inkSecondary)
+                    .lineLimit(1)
+                Spacer(minLength: 6)
+                if selected {
+                    Rectangle()
+                        .fill(accent)
+                        .frame(width: 5, height: 5)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
-            .background(
-                selected ? Color.subtleFill : Color.clear,
-                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-            )
+            .padding(.leading, 32)
+            .padding(.trailing, 12)
+            .frame(height: 32)
             .contentShape(Rectangle())
         }
         .buttonStyle(SidebarButtonStyle())
@@ -401,7 +484,7 @@ private struct SidebarButtonStyle: ButtonStyle {
         configuration.label
             .background(
                 configuration.isPressed ? Color.subtleFill : Color.clear,
-                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                in: RoundedRectangle(cornerRadius: Radius.card)
             )
     }
 }

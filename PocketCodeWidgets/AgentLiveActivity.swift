@@ -13,7 +13,7 @@ struct AgentLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: AgentActivityAttributes.self) { context in
             LockScreenActivityView(attributes: context.attributes, state: context.state)
-                .activityBackgroundTint(Color.black)
+                .activityBackgroundTint(Color(red: 11/255, green: 11/255, blue: 36/255))
                 .activitySystemActionForegroundColor(Color.white)
         } dynamicIsland: { context in
             let state = context.state
@@ -25,7 +25,7 @@ struct AgentLiveActivity: Widget {
                 DynamicIslandExpandedRegion(.trailing) {
                     ElapsedText(state: state)
                         .font(.system(size: 15, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color(red: 133/255, green: 133/255, blue: 1))
                         .frame(maxWidth: 70, alignment: .trailing)
                         .padding(.trailing, 4)
                 }
@@ -61,7 +61,7 @@ struct AgentLiveActivity: Widget {
             } minimal: {
                 PhaseIcon(state: state, size: 22)
             }
-            .keylineTint(.white)
+            .keylineTint(Color(red: 133/255, green: 133/255, blue: 1))
         }
     }
 }
@@ -88,8 +88,8 @@ private struct PhaseIcon: View {
 
     var body: some View {
         ZStack {
-            Circle()
-                .fill(state.phase.isFinal ? Color.white : Color.white.opacity(0.16))
+            RoundedRectangle(cornerRadius: size * 0.18)
+                .fill(state.phase.isFinal ? Color.white : Color(red: 0, green: 0, blue: 242/255))
             Image(systemName: symbol)
                 .font(.system(size: size * 0.46, weight: .semibold))
                 .foregroundStyle(state.phase.isFinal ? Color.black : Color.white)

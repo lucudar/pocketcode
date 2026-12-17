@@ -37,6 +37,8 @@ final class SettingsStore: ObservableObject {
         var servers: [ServerConfig]?
         var defaultModel: ModelRef?
         var accent: AccentChoice?
+        /// The Hermes-style brand pick; replaces `accent`, whose old default was orange.
+        var brand: AccentChoice?
         var appearance: AppearanceChoice?
         var contextWindow: Int?
         var autoCompact: Bool?
@@ -51,6 +53,8 @@ final class SettingsStore: ObservableObject {
         var notifyOnFinish: Bool?
         var codeFontSize: Double?
         var serifResponses: Bool?
+        /// Replaces `serifResponses`: replies are now set in the sans face by default.
+        var serifReplies: Bool?
     }
 
     private static let storageKey = "pocketcode.settings.v1"
@@ -64,7 +68,7 @@ final class SettingsStore: ObservableObject {
         providers = stored.providers ?? []
         servers = stored.servers ?? []
         defaultModel = stored.defaultModel
-        accent = stored.accent ?? .orange
+        accent = stored.brand ?? .blue
         appearance = stored.appearance ?? .system
         contextWindow = stored.contextWindow ?? 0
         autoCompact = stored.autoCompact ?? true
@@ -87,7 +91,7 @@ final class SettingsStore: ObservableObject {
         liveActivities = stored.liveActivities ?? true
         notifyOnFinish = stored.notifyOnFinish ?? true
         codeFontSize = stored.codeFontSize ?? 13
-        serifResponses = stored.serifResponses ?? true
+        serifResponses = stored.serifReplies ?? false
         githubToken = Keychain.get("github.token") ?? ""
         applyRuntimeFlags()
         LiveActivityCenter.shared.cleanUpStale()
@@ -104,7 +108,8 @@ final class SettingsStore: ObservableObject {
             providers: providers,
             servers: servers,
             defaultModel: defaultModel,
-            accent: accent,
+            accent: nil,
+            brand: accent,
             appearance: appearance,
             contextWindow: contextWindow,
             autoCompact: autoCompact,
@@ -118,7 +123,8 @@ final class SettingsStore: ObservableObject {
             liveActivities: liveActivities,
             notifyOnFinish: notifyOnFinish,
             codeFontSize: codeFontSize,
-            serifResponses: serifResponses
+            serifResponses: nil,
+            serifReplies: serifResponses
         )
         if let data = try? JSONEncoder().encode(p) {
             UserDefaults.standard.set(data, forKey: Self.storageKey)

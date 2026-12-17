@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// Rounded monochrome tile with an SF Symbol. `color` is kept for call sites but the app is black and white.
+/// Squared tile with an SF Symbol: a flat ink wash with a hairline, Hermes-style.
 struct IconTile: View {
     let symbol: String
     var color: Color = .primary
@@ -9,11 +9,11 @@ struct IconTile: View {
 
     var body: some View {
         Image(systemName: symbol)
-            .font(.system(size: size * 0.42, weight: .semibold))
-            .foregroundStyle(Color.primary)
+            .font(.system(size: size * 0.42, weight: .medium))
+            .foregroundStyle(Color.ink)
             .frame(width: size, height: size)
-            .background(Color.subtleFill, in: RoundedRectangle(cornerRadius: size * 0.28, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: size * 0.28, style: .continuous).stroke(Color.hairline, lineWidth: 0.5))
+            .background(Color.subtleFill, in: RoundedRectangle(cornerRadius: Radius.card))
+            .overlay(RoundedRectangle(cornerRadius: Radius.card).stroke(Color.hairline, lineWidth: 0.5))
     }
 }
 
@@ -24,10 +24,10 @@ struct LetterTile: View {
 
     var body: some View {
         Text(String(name.prefix(1)).uppercased())
-            .font(.system(size: size * 0.44, weight: .bold, design: .rounded))
-            .foregroundStyle(Color.onMono)
+            .font(Typo.display(size * 0.62))
+            .foregroundStyle(Color(uiColor: Color.hex(0xF2F2F2)))
             .frame(width: size, height: size)
-            .background(Color.mono, in: RoundedRectangle(cornerRadius: size * 0.28, style: .continuous))
+            .background(Palette.color(for: name), in: RoundedRectangle(cornerRadius: Radius.card))
     }
 }
 
@@ -37,38 +37,65 @@ struct StatusDot: View {
     var body: some View {
         Circle()
             .fill(color)
-            .frame(width: 8, height: 8)
-            .overlay(Circle().stroke(color.opacity(0.3), lineWidth: 4))
+            .frame(width: 7, height: 7)
+            .overlay(Circle().stroke(color.opacity(0.25), lineWidth: 3))
     }
 
     private var color: Color {
         switch online {
-        case .some(true): return .green
-        case .some(false): return .red
-        case .none: return .gray
+        case .some(true): return .statusLive
+        case .some(false): return .statusDanger
+        case .none: return .inkTertiary
         }
     }
 }
 
 struct TypingIndicator: View {
-    @State private var animate = false
-
     var body: some View {
-        HStack(spacing: 5) {
-            ForEach(0..<3, id: \.self) { i in
-                Circle()
-                    .fill(Color.secondary)
-                    .frame(width: 7, height: 7)
-                    .scaleEffect(animate ? 1 : 0.55)
-                    .opacity(animate ? 1 : 0.35)
-                    .animation(
-                        .easeInOut(duration: 0.55).repeatForever(autoreverses: true).delay(Double(i) * 0.18),
-                        value: animate
-                    )
-            }
+        HStack(spacing: 8) {
+            BrailleSpinner()
+            BrandPixel()
         }
         .padding(.vertical, 6)
-        .onAppear { animate = true }
+    }
+}
+
+/// A braille glyph spinner (⠋⠙⠹…), as Hermes draws busy states.
+struct BrailleSpinner: View {
+    var size: CGFloat = 14
+    var color: Color? = nil
+    @Environment(\.accentInk) private var accentInk
+
+    private static let frames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.08)) { context in
+            let index = Int(context.date.timeIntervalSinceReferenceDate / 0.08) % Self.frames.count
+            Text(Self.frames[index])
+                .font(.system(size: size, weight: .regular, design: .monospaced))
+                .foregroundStyle(color ?? accentInk)
+                .frame(width: size, height: size)
+        }
+        .accessibilityLabel("Работает")
+    }
+}
+
+/// The small brand square that marks live work.
+struct BrandPixel: View {
+    var size: CGFloat = 6
+    var pulsing: Bool = true
+    @Environment(\.accent) private var accent
+    @State private var dim = false
+
+    var body: some View {
+        Rectangle()
+            .fill(accent)
+            .frame(width: size, height: size)
+            .opacity(pulsing && dim ? 0.35 : 1)
+            .onAppear {
+                guard pulsing else { return }
+                withAnimation(.easeInOut(duration: 0.7).repeatForever(autoreverses: true)) { dim = true }
+            }
     }
 }
 
@@ -139,6 +166,8 @@ struct ActionTile: View {
     var color: Color
     var prominent: Bool = false
     let action: () -> Void
+    @Environment(\.accent) private var accent
+    @Environment(\.onAccent) private var onAccent
 
     var body: some View {
         Button {
@@ -154,10 +183,10 @@ struct ActionTile: View {
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 14)
-            .foregroundStyle(prominent ? Color.onMono : Color.primary)
+            .foregroundStyle(prominent ? onAccent : Color.ink)
             .background(
-                prominent ? Color.mono : Color.subtleFill,
-                in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                prominent ? accent : Color.subtleFill,
+                in: RoundedRectangle(cornerRadius: Radius.panel)
             )
         }
         .buttonStyle(PressableStyle())
@@ -170,5 +199,43 @@ struct PressableStyle: ButtonStyle {
             .scaleEffect(configuration.isPressed ? 0.96 : 1)
             .opacity(configuration.isPressed ? 0.85 : 1)
             .animation(.snappy(duration: 0.2), value: configuration.isPressed)
+    }
+}
+
+// MARK: - Navy grouped containers
+
+/// A `Form` whose rows sit on the navy card color, over the stage.
+struct NavyForm<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+
+    init(@ViewBuilder content: @escaping () -> Content) {
+        self.content = content
+    }
+
+    var body: some View {
+        Form {
+            Group { content() }
+                .listRowBackground(Color.cardBackground)
+        }
+        .scrollContentBackground(.hidden)
+        .background(Color.appBackground.ignoresSafeArea())
+    }
+}
+
+/// A `List` whose rows sit on the navy card color, over the stage.
+struct NavyList<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+
+    init(@ViewBuilder content: @escaping () -> Content) {
+        self.content = content
+    }
+
+    var body: some View {
+        List {
+            Group { content() }
+                .listRowBackground(Color.cardBackground)
+        }
+        .scrollContentBackground(.hidden)
+        .background(Color.appBackground.ignoresSafeArea())
     }
 }

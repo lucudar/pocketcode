@@ -114,11 +114,12 @@ struct UserMessageView: View {
                     Spacer(minLength: 56)
                     Text(text)
                         .font(.body)
-                        .foregroundStyle(.primary)
-                        .padding(.horizontal, 15)
-                        .padding(.vertical, 10)
-                        .background(Color.userBubble, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                        .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                        .foregroundStyle(Color.ink)
+                        .lineSpacing(3)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(Color.userBubble, in: RoundedRectangle(cornerRadius: Radius.surface))
+                        .contentShape(RoundedRectangle(cornerRadius: Radius.surface))
                         .onTapGesture {
                             withAnimation(.snappy) { showActions.toggle() }
                             Haptics.selection()
@@ -257,8 +258,8 @@ struct AttachmentStrip: View {
                         if a.isImage, let root {
                             AttachmentImage(url: root.appendingPathComponent(a.path))
                                 .frame(width: 92, height: 92)
-                                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.hairline, lineWidth: 1))
+                                .clipShape(RoundedRectangle(cornerRadius: Radius.floating))
+                                .overlay(RoundedRectangle(cornerRadius: Radius.floating).stroke(Color.hairline, lineWidth: 1))
                         } else {
                             FileChip(name: a.name, detail: Fmt.bytes(a.size))
                         }
@@ -285,7 +286,7 @@ struct FileChip: View {
                 .font(.system(size: 15))
                 .foregroundStyle(icon.color)
                 .frame(width: 30, height: 30)
-                .background(Color.subtleFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .background(Color.subtleFill, in: RoundedRectangle(cornerRadius: Radius.card))
             VStack(alignment: .leading, spacing: 1) {
                 Text(name)
                     .font(.footnote.weight(.medium))
@@ -302,8 +303,8 @@ struct FileChip: View {
         .padding(.trailing, 12)
         .padding(.vertical, 6)
         .frame(maxWidth: 220, alignment: .leading)
-        .background(Color.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.hairline, lineWidth: 1))
+        .background(Color.surface, in: RoundedRectangle(cornerRadius: Radius.floating))
+        .overlay(RoundedRectangle(cornerRadius: Radius.floating).stroke(Color.hairline, lineWidth: 1))
     }
 }
 
@@ -520,7 +521,7 @@ struct AssistantTurnView: View {
                     .textSelection(.enabled)
             }
             .font(.footnote)
-            .foregroundStyle(stopped ? Color.secondary : Color.red)
+            .foregroundStyle(stopped ? Color.secondary : Color.statusDanger)
         }
     }
 }
@@ -719,7 +720,7 @@ struct ToolStepLine: View {
             Group {
                 switch tool.status {
                 case .pending, .running:
-                    ProgressView().controlSize(.mini)
+                    BrailleSpinner(size: 12)
                 case .completed:
                     Image(systemName: style.icon)
                 case .error:
@@ -743,7 +744,7 @@ struct ToolStepLine: View {
                     .font(.caption2.monospacedDigit())
             }
         }
-        .foregroundStyle(tool.status == .error ? Color.red : Color.secondary)
+        .foregroundStyle(tool.status == .error ? Color.statusDanger : Color.secondary)
     }
 }
 
@@ -754,8 +755,8 @@ struct DiffStats: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            if added > 0 || removed == 0 { Text("+\(added)").foregroundStyle(muted ? Color.secondary : Color.green) }
-            if removed > 0 { Text("−\(removed)").foregroundStyle(muted ? Color.secondary : Color.red) }
+            if added > 0 || removed == 0 { Text("+\(added)").foregroundStyle(muted ? Color.secondary : Color.statusLive) }
+            if removed > 0 { Text("−\(removed)").foregroundStyle(muted ? Color.secondary : Color.statusDanger) }
         }
         .font(.caption.monospacedDigit().weight(.semibold))
         .strikethrough(muted)
@@ -786,7 +787,7 @@ struct ToolGroupView: View {
             } label: {
                 HStack(spacing: 7) {
                     if running != nil || live && thinkingNow {
-                        ProgressView().controlSize(.mini).frame(width: 16)
+                        BrailleSpinner(size: 12).frame(width: 16)
                     }
                     Text(headerText(running: running))
                         .font(.footnote.weight(.medium))
@@ -805,7 +806,7 @@ struct ToolGroupView: View {
                             .font(.caption2.monospacedDigit().weight(.semibold))
                             .padding(.horizontal, 6)
                             .padding(.vertical, 1)
-                            .background(Color.subtleFill, in: Capsule())
+                            .background(Color.subtleFill, in: RoundedRectangle(cornerRadius: Radius.control))
                     }
                 }
                 .foregroundStyle(.secondary)
@@ -927,7 +928,7 @@ struct ToolCallCard: View {
                             .font(.caption2.monospacedDigit().weight(.semibold))
                             .padding(.horizontal, 6)
                             .padding(.vertical, 1)
-                            .overlay(Capsule().stroke(Color.hairline, lineWidth: 1))
+                            .overlay(RoundedRectangle(cornerRadius: Radius.control).stroke(Color.hairline, lineWidth: 1))
                             .layoutPriority(1)
                     }
                     if let subs = tool.subCalls, !subs.isEmpty {
@@ -935,7 +936,7 @@ struct ToolCallCard: View {
                             .font(.caption2.monospacedDigit().weight(.semibold))
                             .padding(.horizontal, 6)
                             .padding(.vertical, 1)
-                            .background(Color.subtleFill, in: Capsule())
+                            .background(Color.subtleFill, in: RoundedRectangle(cornerRadius: Radius.control))
                     }
                     Image(systemName: "chevron.right")
                         .font(.system(size: 9, weight: .bold))
@@ -947,7 +948,7 @@ struct ToolCallCard: View {
                             .layoutPriority(1)
                     }
                 }
-                .foregroundStyle(tool.status == .error ? Color.red : Color.secondary)
+                .foregroundStyle(tool.status == .error ? Color.statusDanger : Color.secondary)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -969,7 +970,7 @@ struct ToolCallCard: View {
                 detail
                     .padding(10)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.subtleFill.opacity(0.7), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .background(Color.subtleFill.opacity(0.7), in: RoundedRectangle(cornerRadius: Radius.surface))
                     .transition(.opacity)
             }
         }
@@ -979,7 +980,7 @@ struct ToolCallCard: View {
     private var statusIcon: some View {
         switch tool.status {
         case .pending, .running:
-            ProgressView().controlSize(.mini)
+            BrailleSpinner(size: 12)
         case .completed:
             Image(systemName: isMCP ? "puzzlepiece.extension" : style.icon)
                 .font(.system(size: 12, weight: .medium))
@@ -997,7 +998,7 @@ struct ToolCallCard: View {
             if tool.status == .error, let err = tool.errorText ?? tool.output {
                 Text(err)
                     .font(.footnote)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(Color.statusDanger)
                     .textSelection(.enabled)
             }
             if name == "task" {
@@ -1113,7 +1114,7 @@ struct ChangesCard: View {
                         let icon = FileIcons.icon(for: row.path, isDir: false)
                         Image(systemName: row.deleted ? "trash" : icon.symbol)
                             .font(.system(size: 13))
-                            .foregroundStyle(row.deleted ? Color.red : icon.color)
+                            .foregroundStyle(row.deleted ? Color.statusDanger : icon.color)
                             .frame(width: 18)
                         VStack(alignment: .leading, spacing: 1) {
                             Text((row.path as NSString).lastPathComponent)
@@ -1133,7 +1134,7 @@ struct ChangesCard: View {
                         if row.created && !row.reverted {
                             Text("новый")
                                 .font(.caption2.weight(.medium))
-                                .foregroundStyle(.green)
+                                .foregroundStyle(Color.statusLive)
                         }
                         DiffStats(added: row.added, removed: row.removed, muted: row.reverted)
                     }
@@ -1174,8 +1175,8 @@ struct ChangesCard: View {
             }
             .buttonStyle(.plain)
         }
-        .background(Color.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.hairline, lineWidth: 1))
+        .background(Color.surface, in: RoundedRectangle(cornerRadius: Radius.floating))
+        .overlay(RoundedRectangle(cornerRadius: Radius.floating).stroke(Color.hairline, lineWidth: 1))
         .confirmationDialog("Отменить изменения этого ответа?", isPresented: $confirm, titleVisibility: .visible) {
             Button("Отменить изменения", role: .destructive) {
                 onRevert()
@@ -1219,7 +1220,7 @@ struct CompactionDivider: View {
                 MarkdownView(text: summary, codeFontSize: 12)
                     .font(.footnote)
                     .padding(12)
-                    .background(Color.subtleFill.opacity(0.6), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .background(Color.subtleFill.opacity(0.6), in: RoundedRectangle(cornerRadius: Radius.surface))
                     .transition(.opacity)
             }
         }
@@ -1239,11 +1240,11 @@ struct ShellCommandView: View {
             } label: {
                 HStack(spacing: 8) {
                     if tool.status == .running || tool.status == .pending {
-                        ProgressView().controlSize(.mini)
+                        BrailleSpinner(size: 12)
                     } else {
                         Image(systemName: "terminal")
                             .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(tool.status == .error ? Color.red : Color.secondary)
+                            .foregroundStyle(tool.status == .error ? Color.statusDanger : Color.secondary)
                     }
                     Text("$ " + (tool.arg("command") ?? ""))
                         .font(.system(size: fontSize, design: .monospaced).weight(.semibold))
@@ -1268,8 +1269,8 @@ struct ShellCommandView: View {
                 .frame(maxHeight: 320)
             }
         }
-        .background(Color.codeBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.hairline, lineWidth: 1))
+        .background(Color.codeBackground, in: RoundedRectangle(cornerRadius: Radius.floating))
+        .overlay(RoundedRectangle(cornerRadius: Radius.floating).stroke(Color.hairline, lineWidth: 1))
     }
 }
 

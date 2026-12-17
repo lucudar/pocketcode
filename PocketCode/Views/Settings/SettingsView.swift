@@ -12,7 +12,7 @@ struct SettingsView: View {
     @State private var editingSSH: SSHHostConfig?
 
     var body: some View {
-            Form {
+            NavyForm {
                 Section {
                     Button { showModelPicker = true } label: {
                         HStack {
@@ -186,6 +186,38 @@ struct SettingsView: View {
                         Label("Тема", systemImage: "circle.lefthalf.filled")
                     }
 
+                    VStack(alignment: .leading, spacing: 10) {
+                        Label("Акцент", systemImage: "paintpalette")
+                        HStack(spacing: 8) {
+                            ForEach(AccentChoice.pickable) { choice in
+                                Button {
+                                    settings.accent = choice
+                                    Haptics.selection()
+                                } label: {
+                                    RoundedRectangle(cornerRadius: Radius.control)
+                                        .fill(choice.color)
+                                        .frame(height: 28)
+                                        .overlay {
+                                            if settings.accent == choice {
+                                                Image(systemName: "checkmark")
+                                                    .font(.system(size: 11, weight: .bold))
+                                                    .foregroundStyle(choice.on)
+                                            }
+                                        }
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: Radius.control + 2)
+                                                .stroke(settings.accent == choice ? Color.ink : Color.clear, lineWidth: 1.5)
+                                                .padding(-3)
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(choice.title)
+                            }
+                        }
+                        .padding(.horizontal, 3)
+                    }
+                    .padding(.vertical, 4)
+
                     Toggle(isOn: $settings.serifResponses) {
                         VStack(alignment: .leading, spacing: 2) {
                             Label("Книжный шрифт ответов", systemImage: "textformat")
@@ -228,7 +260,6 @@ struct SettingsView: View {
                         .padding(.top, 8)
                 }
             }
-            .tint(Color.toggleTint)
             .warmBackground()
             .navigationTitle("Настройки")
             .navigationBarTitleDisplayMode(.inline)
@@ -301,7 +332,7 @@ struct SystemPromptsView: View {
     @State private var newPrompt: SystemPrompt?
 
     var body: some View {
-        Form {
+        NavyForm {
             Section {
                 Button {
                     settings.activePromptID = nil
@@ -360,7 +391,6 @@ struct SystemPromptsView: View {
                 Text("Основной промпт добавляется ко всем чатам, как AGENTS.md. В конкретном чате можно выбрать другой: «+» → Системный промпт. Кружок слева или свайп вправо делает промпт основным.")
             }
         }
-        .tint(Color.toggleTint)
         .warmBackground()
         .navigationTitle("Системные промпты")
         .navigationBarTitleDisplayMode(.inline)
@@ -387,7 +417,7 @@ struct SystemPromptEditor: View {
     }
 
     var body: some View {
-        Form {
+        NavyForm {
             Section {
                 TextField("Название, например «Ревьюер»", text: $draft.name)
             }
@@ -426,7 +456,6 @@ struct SystemPromptEditor: View {
                 }
             }
         }
-        .tint(Color.toggleTint)
         .navigationTitle(isNew ? "Новый промпт" : (draft.name.isEmpty ? "Промпт" : draft.name))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -485,7 +514,7 @@ struct ProviderEditView: View {
     }
 
     var body: some View {
-        Form {
+        NavyForm {
             Section {
                 HStack(spacing: 14) {
                     IconTile(symbol: draft.icon, color: .indigo, size: 48)
@@ -617,7 +646,7 @@ struct ProviderEditView: View {
                 if let errorText {
                     Text(errorText)
                         .font(.footnote)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(Color.statusDanger)
                 }
             } header: {
                 Text("Модели · \(draft.models.count)")
@@ -808,7 +837,7 @@ struct MCPEditView: View {
     }
 
     var body: some View {
-        Form {
+        NavyForm {
             Section {
                 TextField("Название", text: $draft.name)
                 TextField("https://example.com/mcp", text: $draft.url)
@@ -842,7 +871,7 @@ struct MCPEditView: View {
                 if let testResult {
                     Text(testResult)
                         .font(.footnote)
-                        .foregroundStyle(testFailed ? Color.red : Color.secondary)
+                        .foregroundStyle(testFailed ? Color.statusDanger : Color.secondary)
                 }
             }
             if !isNew {
@@ -922,7 +951,7 @@ struct SSHHostEditView: View {
     }
 
     var body: some View {
-        Form {
+        NavyForm {
             Section {
                 TextField("Название", text: $draft.name)
                 TextField("IP или домен", text: $draft.host)
@@ -992,7 +1021,7 @@ struct SSHHostEditView: View {
                 if let testResult {
                     Text(testResult)
                         .font(.footnote.monospaced())
-                        .foregroundStyle(testFailed ? Color.red : Color.secondary)
+                        .foregroundStyle(testFailed ? Color.statusDanger : Color.secondary)
                 }
             }
             if let knownKey {

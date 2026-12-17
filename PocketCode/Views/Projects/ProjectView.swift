@@ -13,7 +13,7 @@ struct ProjectView: View {
     @State private var errorText: String?
 
     var body: some View {
-        List {
+        NavyList {
             Section {
                 VStack(alignment: .leading, spacing: 16) {
                     HStack(spacing: 14) {
@@ -21,7 +21,7 @@ struct ProjectView: View {
                             .font(.system(size: 24, weight: .light))
                             .foregroundStyle(.secondary)
                             .frame(width: 56, height: 56)
-                            .background(Color.subtleFill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .background(Color.subtleFill, in: RoundedRectangle(cornerRadius: Radius.floating))
                         VStack(alignment: .leading, spacing: 4) {
                             Text(project.name)
                                 .font(Typo.screenTitle)
@@ -60,7 +60,7 @@ struct ProjectView: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .listRowBackground(Color.surface)
+                    .listRowBackground(Color.cardBackground)
                     .swipeActions(edge: .trailing) {
                         Button(role: .destructive) {
                             SessionStore.delete(session.id, project: project.url)
@@ -163,7 +163,7 @@ struct SessionRow: View {
                             .font(.caption2.weight(.medium).monospaced())
                             .padding(.horizontal, 7)
                             .padding(.vertical, 3)
-                            .background(Color.secondary.opacity(0.12), in: Capsule())
+                            .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: Radius.control))
                             .foregroundStyle(.secondary)
                     }
                     if mode == .plan {
@@ -171,7 +171,7 @@ struct SessionRow: View {
                             .font(.caption2.weight(.medium))
                             .padding(.horizontal, 7)
                             .padding(.vertical, 3)
-                            .background(Color.subtleFill, in: Capsule())
+                            .background(Color.subtleFill, in: RoundedRectangle(cornerRadius: Radius.control))
                             .foregroundStyle(.primary)
                     }
                 }

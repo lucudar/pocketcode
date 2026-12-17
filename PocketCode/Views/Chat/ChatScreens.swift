@@ -92,7 +92,7 @@ struct ModelPickerView: View {
                         description: Text("Добавьте провайдера и модели в настройках.")
                     )
                 } else {
-                    List {
+                    NavyList {
                         if let effort, query.isEmpty {
                             effortSection(effort)
                         }
@@ -150,7 +150,6 @@ struct ModelPickerView: View {
             )) {
                 Label("Thinking", systemImage: "brain")
             }
-            .tint(Color.toggleTint)
             if effort.wrappedValue.isOn {
                 Picker("Effort", selection: Binding(
                     get: { effort.wrappedValue },

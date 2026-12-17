@@ -264,9 +264,9 @@ struct CodeBlockView: View {
                     .padding(12)
             }
         }
-        .background(Color.codeBackground, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .background(Color.codeBackground, in: RoundedRectangle(cornerRadius: Radius.surface))
         .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
+            RoundedRectangle(cornerRadius: Radius.surface)
                 .stroke(Color.primary.opacity(0.07), lineWidth: 0.5)
         )
     }
@@ -291,8 +291,8 @@ struct TableBlockView: View {
                     .background(index == 0 ? Color.secondary.opacity(0.12) : (index % 2 == 0 ? Color.secondary.opacity(0.05) : Color.clear))
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.secondary.opacity(0.2), lineWidth: 0.5))
+            .clipShape(RoundedRectangle(cornerRadius: Radius.surface))
+            .overlay(RoundedRectangle(cornerRadius: Radius.surface).stroke(Color.secondary.opacity(0.2), lineWidth: 0.5))
         }
     }
 }
