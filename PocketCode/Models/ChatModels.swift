@@ -20,6 +20,13 @@ struct ToolCallInfo: Codable, Hashable {
     var changes: [FileChange]?
     /// Tool calls made by a sub-agent (for the `task` tool).
     var subCalls: [ToolCallInfo]?
+    var startedAt: Date?
+    var endedAt: Date?
+
+    var duration: TimeInterval? {
+        guard let startedAt, let endedAt else { return nil }
+        return endedAt.timeIntervalSince(startedAt)
+    }
 
     var inputJSON: JSONValue? { JSONValue.parse(input) }
 
@@ -110,6 +117,16 @@ struct ChatMessage: Codable, Identifiable, Hashable {
     /// Anthropic thinking signature for this step (needed to continue tool use with thinking on).
     var thinkingSignature: String?
     var thinkingSeconds: Double?
+    /// Earlier versions of the conversation from this user message on (set after editing or resending it).
+    /// Each entry is a whole tail starting with that version of the message.
+    var branches: [[ChatMessage]]?
+    /// Position of the live version among all versions (0-based).
+    var branchPosition: Int?
+    /// Context size reported for this reply (remote sessions).
+    var usageTokens: Int?
+
+    var versionCount: Int { (branches?.count ?? 0) + 1 }
+    var versionIndex: Int { min(branchPosition ?? (branches?.count ?? 0), branches?.count ?? 0) }
 
     init(
         id: String = UUID().uuidString,
@@ -258,6 +275,8 @@ struct ChatSession: Codable, Identifiable, Hashable {
     var sshHostID: String?
     /// Prompt size of the last request, used for the context meter and auto-compaction.
     var contextTokens: Int?
+    /// System prompt chosen for this chat: nil for the default, "none" for no prompt.
+    var promptID: String?
 
     static func new(id: String = UUID().uuidString, model: ModelRef?) -> ChatSession {
         ChatSession(

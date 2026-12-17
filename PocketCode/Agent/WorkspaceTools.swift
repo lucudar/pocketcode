@@ -352,6 +352,28 @@ final class WorkspaceTools {
         }
     }
 
+    /// Applies a change again after it was reverted (switching back to another version of a chat).
+    /// Changes that kept only a backup of the old file can't be redone, since the new content wasn't saved.
+    func reapply(_ change: FileChange) throws {
+        let url = try resolve(change.path)
+        if let from = change.movedFrom {
+            let src = try resolve(from)
+            guard fm.fileExists(atPath: src.path), !fm.fileExists(atPath: url.path) else { return }
+            try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try fm.moveItem(at: src, to: url)
+            return
+        }
+        if !change.existsAfter {
+            if fm.fileExists(atPath: url.path) { try fm.removeItem(at: url) }
+            return
+        }
+        guard change.backupPath == nil || change.after != nil, let after = change.after else {
+            throw ToolFailure("Нельзя повторить изменение \(change.path)")
+        }
+        try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try after.write(to: url, atomically: true, encoding: .utf8)
+    }
+
     private func edit(_ args: JSONValue) throws -> ToolResult {
         let url = try resolve(try required(args, "filePath"))
         let oldString = try required(args, "oldString")

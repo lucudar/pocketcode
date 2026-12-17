@@ -19,7 +19,15 @@ final class SettingsStore: ObservableObject {
     @Published var defaultEffort: ReasoningEffort { didSet { save() } }
     @Published var mcpServers: [MCPServerConfig] { didSet { save() } }
     @Published var sshHosts: [SSHHostConfig] { didSet { save() } }
-    @Published var customInstructions: String { didSet { save() } }
+    @Published var systemPrompts: [SystemPrompt] { didSet { save() } }
+    /// Prompt used by chats that didn't pick their own; nil means none.
+    @Published var activePromptID: String? { didSet { save() } }
+    /// Keep the agent running while the app is in the background.
+    @Published var backgroundMode: Bool { didSet { save(); applyRuntimeFlags() } }
+    /// Show the agent's progress in the Dynamic Island and on the Lock Screen.
+    @Published var liveActivities: Bool { didSet { save(); applyRuntimeFlags() } }
+    /// Notify when the agent finishes while the app is in the background.
+    @Published var notifyOnFinish: Bool { didSet { save(); applyRuntimeFlags() } }
     @Published var codeFontSize: Double { didSet { save() } }
     @Published var serifResponses: Bool { didSet { save() } }
     @Published var githubToken: String { didSet { Keychain.set(githubToken, for: "github.token") } }
@@ -36,6 +44,11 @@ final class SettingsStore: ObservableObject {
         var mcpServers: [MCPServerConfig]?
         var sshHosts: [SSHHostConfig]?
         var customInstructions: String?
+        var systemPrompts: [SystemPrompt]?
+        var activePromptID: String?
+        var backgroundMode: Bool?
+        var liveActivities: Bool?
+        var notifyOnFinish: Bool?
         var codeFontSize: Double?
         var serifResponses: Bool?
     }
@@ -53,15 +66,37 @@ final class SettingsStore: ObservableObject {
         defaultModel = stored.defaultModel
         accent = stored.accent ?? .orange
         appearance = stored.appearance ?? .system
-        contextWindow = stored.contextWindow ?? 128_000
+        contextWindow = stored.contextWindow ?? 0
         autoCompact = stored.autoCompact ?? true
         defaultEffort = stored.defaultEffort ?? .high
         mcpServers = stored.mcpServers ?? []
         sshHosts = stored.sshHosts ?? []
-        customInstructions = stored.customInstructions ?? ""
+        if let prompts = stored.systemPrompts {
+            systemPrompts = prompts
+            activePromptID = stored.activePromptID
+        } else if let legacy = stored.customInstructions?.trimmingCharacters(in: .whitespacesAndNewlines), !legacy.isEmpty {
+            // Older versions had a single prompt: keep it as the default one.
+            let migrated = SystemPrompt(name: "Основной", text: legacy)
+            systemPrompts = [migrated]
+            activePromptID = migrated.id
+        } else {
+            systemPrompts = []
+            activePromptID = nil
+        }
+        backgroundMode = stored.backgroundMode ?? true
+        liveActivities = stored.liveActivities ?? true
+        notifyOnFinish = stored.notifyOnFinish ?? true
         codeFontSize = stored.codeFontSize ?? 13
         serifResponses = stored.serifResponses ?? true
         githubToken = Keychain.get("github.token") ?? ""
+        applyRuntimeFlags()
+        LiveActivityCenter.shared.cleanUpStale()
+    }
+
+    private func applyRuntimeFlags() {
+        BackgroundRunner.shared.keepAliveEnabled = backgroundMode
+        LiveActivityCenter.shared.enabled = liveActivities
+        AgentNotifier.enabled = notifyOnFinish
     }
 
     private func save() {
@@ -76,7 +111,12 @@ final class SettingsStore: ObservableObject {
             defaultEffort: defaultEffort,
             mcpServers: mcpServers,
             sshHosts: sshHosts,
-            customInstructions: customInstructions,
+            customInstructions: nil,
+            systemPrompts: systemPrompts,
+            activePromptID: activePromptID,
+            backgroundMode: backgroundMode,
+            liveActivities: liveActivities,
+            notifyOnFinish: notifyOnFinish,
             codeFontSize: codeFontSize,
             serifResponses: serifResponses
         )
@@ -148,6 +188,55 @@ final class SettingsStore: ObservableObject {
             return ResolvedModel(provider: p, modelID: m)
         }
         return nil
+    }
+
+    // MARK: Context window
+
+    /// The window to plan for: the user's choice, or a guess from the model's name when set to automatic (0).
+    func contextWindow(for modelID: String?) -> Int {
+        if contextWindow > 0 { return contextWindow }
+        return Self.guessContextWindow(modelID ?? "")
+    }
+
+    static func guessContextWindow(_ model: String) -> Int {
+        let m = model.lowercased()
+        if m.contains("[1m]") || m.hasSuffix("-1m") { return 1_000_000 }
+        if m.contains("gemini") || m.contains("gpt-4.1") || m.contains("llama-4") { return 1_000_000 }
+        if m.contains("gpt-5") || m.contains("codex") { return 400_000 }
+        if m.contains("grok-4") || m.contains("kimi") || m.contains("qwen3-coder") { return 256_000 }
+        if m.contains("claude") || m.contains("o1") || m.contains("o3") || m.contains("o4") { return 200_000 }
+        if m.contains("minimax") { return 1_000_000 }
+        return 128_000
+    }
+
+    // MARK: System prompts
+
+    static let noPromptID = "none"
+
+    var activePrompt: SystemPrompt? {
+        guard let id = activePromptID else { return nil }
+        return systemPrompts.first { $0.id == id }
+    }
+
+    /// The prompt a chat uses: its own choice, "none", or the default (nil).
+    func prompt(forChat choice: String?) -> SystemPrompt? {
+        guard let choice else { return activePrompt }
+        if choice == Self.noPromptID { return nil }
+        return systemPrompts.first { $0.id == choice } ?? activePrompt
+    }
+
+    func upsertPrompt(_ prompt: SystemPrompt) {
+        if let i = systemPrompts.firstIndex(where: { $0.id == prompt.id }) {
+            if systemPrompts[i] != prompt { systemPrompts[i] = prompt }
+        } else {
+            systemPrompts.append(prompt)
+            if systemPrompts.count == 1 { activePromptID = prompt.id }
+        }
+    }
+
+    func deletePrompt(_ id: String) {
+        systemPrompts.removeAll { $0.id == id }
+        if activePromptID == id { activePromptID = nil }
     }
 
     // MARK: Servers

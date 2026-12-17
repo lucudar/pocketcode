@@ -9,3 +9,4 @@ Payload/
 *.ipa
 xcodebuild.log
 .DS_Store
+PocketCodeWidgets/Info.plist

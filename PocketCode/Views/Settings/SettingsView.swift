@@ -12,7 +12,6 @@ struct SettingsView: View {
     @State private var editingSSH: SSHHostConfig?
 
     var body: some View {
-        NavigationStack {
             Form {
                 Section {
                     Button { showModelPicker = true } label: {
@@ -74,7 +73,8 @@ struct SettingsView: View {
                         Label("Thinking effort", systemImage: "brain")
                     }
                     Picker(selection: $settings.contextWindow) {
-                        ForEach([32_000, 64_000, 128_000, 200_000, 400_000, 1_000_000], id: \.self) { n in
+                        Text("Авто").tag(0)
+                        ForEach([32_000, 64_000, 128_000, 200_000, 256_000, 400_000, 1_000_000], id: \.self) { n in
                             Text(Fmt.tokens(n).replacingOccurrences(of: ".0", with: "")).tag(n)
                         }
                     } label: {
@@ -84,19 +84,36 @@ struct SettingsView: View {
                         Label("Автосжатие контекста", systemImage: "arrow.down.right.and.arrow.up.left")
                     }
                     NavigationLink {
-                        InstructionsEditor(text: $settings.customInstructions)
+                        SystemPromptsView()
                     } label: {
                         HStack {
-                            Label("Системный промпт", systemImage: "text.quote")
+                            Label("Системные промпты", systemImage: "text.quote")
                             Spacer()
-                            Text(settings.customInstructions.isEmpty ? "Нет" : "Задан")
+                            Text(settings.activePrompt?.name ?? (settings.systemPrompts.isEmpty ? "Нет" : "Не выбран"))
                                 .foregroundStyle(.secondary)
+                                .lineLimit(1)
                         }
                     }
                 } header: {
                     Text("Агент")
                 } footer: {
-                    Text("Агент работает без лимита шагов, пока не закончит задачу. Когда разговор займёт 80% окна контекста, он сам сожмёт историю в сводку. Системный промпт добавляется к каждому чату, как AGENTS.md.")
+                    Text("Агент работает без лимита шагов, пока не закончит задачу. Когда разговор займёт 80% окна контекста, он сам сожмёт старую историю в сводку, а последние сообщения оставит как есть. «Авто» подбирает окно по названию модели. Промптов может быть несколько: один основной, а в любом чате можно выбрать другой через «+».")
+                }
+
+                Section {
+                    Toggle(isOn: $settings.backgroundMode) {
+                        Label("Работать в фоне", systemImage: "moon.zzz")
+                    }
+                    Toggle(isOn: $settings.liveActivities) {
+                        Label("Dynamic Island", systemImage: "capsule.inset.filled")
+                    }
+                    Toggle(isOn: $settings.notifyOnFinish) {
+                        Label("Уведомлять о завершении", systemImage: "bell")
+                    }
+                } header: {
+                    Text("Фон")
+                } footer: {
+                    Text("Пока агент работает, приложение не засыпает после сворачивания, поэтому запрос к модели не обрывается с ошибкой соединения. Ход работы виден в Dynamic Island и на экране блокировки, а по окончании приходит уведомление. Если связь всё же пропадёт, агент сам повторит запрос.")
                 }
 
                 Section {
@@ -163,39 +180,6 @@ struct SettingsView: View {
                 }
 
                 Section("Оформление") {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text("Акцентный цвет")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                        HStack(spacing: 0) {
-                            ForEach(AccentChoice.allCases) { choice in
-                                Button {
-                                    withAnimation(.snappy) { settings.accent = choice }
-                                    Haptics.selection()
-                                } label: {
-                                    ZStack {
-                                        Circle()
-                                            .fill(choice.color.gradient)
-                                            .frame(width: 30, height: 30)
-                                        if settings.accent == choice {
-                                            Circle()
-                                                .stroke(choice.color, lineWidth: 2)
-                                                .frame(width: 38, height: 38)
-                                            Image(systemName: "checkmark")
-                                                .font(.caption.weight(.bold))
-                                                .foregroundStyle(.white)
-                                        }
-                                    }
-                                    .frame(maxWidth: .infinity)
-                                    .frame(height: 40)
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel(choice.title)
-                            }
-                        }
-                    }
-                    .padding(.vertical, 4)
-
                     Picker(selection: $settings.appearance) {
                         ForEach(AppearanceChoice.allCases) { Text($0.title).tag($0) }
                     } label: {
@@ -244,14 +228,10 @@ struct SettingsView: View {
                         .padding(.top, 8)
                 }
             }
+            .tint(Color.toggleTint)
+            .warmBackground()
             .navigationTitle("Настройки")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Готово") { dismiss() }
-                        .fontWeight(.semibold)
-                }
-            }
             .sheet(item: $editingMCP) { server in
                 NavigationStack {
                     MCPEditView(server: server, isNew: !settings.mcpServers.contains { $0.id == server.id })
@@ -282,7 +262,6 @@ struct SettingsView: View {
                 }
                 .presentationDetents([.medium, .large])
             }
-        }
     }
 
     private var appVersion: String {
@@ -308,31 +287,175 @@ struct ProviderRow: View {
             Spacer()
             if !hasKey {
                 Image(systemName: "key.slash")
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(.secondary)
                     .font(.footnote)
             }
         }
     }
 }
 
-struct InstructionsEditor: View {
-    @Binding var text: String
+// MARK: - System prompts
+
+struct SystemPromptsView: View {
+    @EnvironmentObject private var settings: SettingsStore
+    @State private var newPrompt: SystemPrompt?
 
     var body: some View {
-        TextEditor(text: $text)
-            .font(.body)
-            .padding(.horizontal, 12)
-            .overlay(alignment: .topLeading) {
-                if text.isEmpty {
-                    Text("Например: «Отвечай кратко. Пиши код на TypeScript со строгой типизацией. Комментарии на русском.»")
-                        .foregroundStyle(.tertiary)
-                        .padding(.horizontal, 17)
-                        .padding(.top, 8)
-                        .allowsHitTesting(false)
+        Form {
+            Section {
+                Button {
+                    settings.activePromptID = nil
+                    Haptics.selection()
+                } label: {
+                    HStack {
+                        Text("Без промпта").foregroundStyle(.primary)
+                        Spacer()
+                        if settings.activePromptID == nil {
+                            Image(systemName: "checkmark").fontWeight(.semibold)
+                        }
+                    }
+                }
+                ForEach(settings.systemPrompts) { prompt in
+                    NavigationLink {
+                        SystemPromptEditor(prompt: prompt, isNew: false)
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: settings.activePromptID == prompt.id ? "checkmark.circle.fill" : "circle")
+                                .font(.title3)
+                                .foregroundStyle(settings.activePromptID == prompt.id ? Color.primary : Color.secondary)
+                                .onTapGesture {
+                                    settings.activePromptID = prompt.id
+                                    Haptics.selection()
+                                }
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(prompt.name.isEmpty ? "Без названия" : prompt.name)
+                                Text(prompt.text.isEmpty ? "Пусто" : prompt.text.replacingOccurrences(of: "\n", with: " "))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(2)
+                            }
+                        }
+                    }
+                    .swipeActions(edge: .leading) {
+                        Button {
+                            settings.activePromptID = prompt.id
+                            Haptics.success()
+                        } label: {
+                            Label("Основной", systemImage: "checkmark")
+                        }
+                        .tint(.gray)
+                    }
+                }
+                .onDelete { offsets in
+                    for i in offsets { settings.deletePrompt(settings.systemPrompts[i].id) }
+                }
+                Button {
+                    newPrompt = SystemPrompt(name: "", text: "")
+                } label: {
+                    Label("Новый промпт", systemImage: "plus.circle.fill")
+                }
+            } header: {
+                Text("Основной промпт")
+            } footer: {
+                Text("Основной промпт добавляется ко всем чатам, как AGENTS.md. В конкретном чате можно выбрать другой: «+» → Системный промпт. Кружок слева или свайп вправо делает промпт основным.")
+            }
+        }
+        .tint(Color.toggleTint)
+        .warmBackground()
+        .navigationTitle("Системные промпты")
+        .navigationBarTitleDisplayMode(.inline)
+        .sheet(item: $newPrompt) { prompt in
+            NavigationStack {
+                SystemPromptEditor(prompt: prompt, isNew: true)
+            }
+            .environmentObject(settings)
+        }
+    }
+}
+
+struct SystemPromptEditor: View {
+    @EnvironmentObject private var settings: SettingsStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var draft: SystemPrompt
+    @State private var makeDefault: Bool
+    let isNew: Bool
+
+    init(prompt: SystemPrompt, isNew: Bool) {
+        _draft = State(initialValue: prompt)
+        _makeDefault = State(initialValue: false)
+        self.isNew = isNew
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                TextField("Название, например «Ревьюер»", text: $draft.name)
+            }
+            Section {
+                TextEditor(text: $draft.text)
+                    .frame(minHeight: 260)
+                    .overlay(alignment: .topLeading) {
+                        if draft.text.isEmpty {
+                            Text("Например: «Отвечай кратко. Пиши код на TypeScript со строгой типизацией. Комментарии на русском.»")
+                                .foregroundStyle(.tertiary)
+                                .padding(.top, 8)
+                                .padding(.leading, 4)
+                                .allowsHitTesting(false)
+                        }
+                    }
+            } header: {
+                Text("Текст")
+            }
+            Section {
+                Toggle("Основной промпт", isOn: Binding(
+                    get: { makeDefault || settings.activePromptID == draft.id },
+                    set: { on in
+                        makeDefault = on
+                        if !isNew {
+                            if on { settings.activePromptID = draft.id } else if settings.activePromptID == draft.id { settings.activePromptID = nil }
+                        }
+                    }
+                ))
+            }
+            if !isNew {
+                Section {
+                    Button("Удалить промпт", role: .destructive) {
+                        settings.deletePrompt(draft.id)
+                        dismiss()
+                    }
                 }
             }
-            .navigationTitle("Системный промпт")
-            .navigationBarTitleDisplayMode(.inline)
+        }
+        .tint(Color.toggleTint)
+        .navigationTitle(isNew ? "Новый промпт" : (draft.name.isEmpty ? "Промпт" : draft.name))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if isNew {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Отмена") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Сохранить") {
+                        commit()
+                        Haptics.success()
+                        dismiss()
+                    }
+                    .fontWeight(.semibold)
+                    .disabled(draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+        }
+        .onDisappear {
+            if !isNew && settings.systemPrompts.contains(where: { $0.id == draft.id }) { commit() }
+        }
+    }
+
+    private func commit() {
+        var prompt = draft
+        prompt.name = prompt.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if prompt.name.isEmpty { prompt.name = "Промпт \(settings.systemPrompts.count + (isNew ? 1 : 0))" }
+        settings.upsertPrompt(prompt)
+        if makeDefault { settings.activePromptID = prompt.id }
     }
 }
 
@@ -420,7 +543,7 @@ struct ProviderEditView: View {
                         Spacer()
                         if settings.defaultModel == ModelRef(providerID: draft.id, modelID: model) {
                             Image(systemName: "star.fill")
-                                .foregroundStyle(.yellow)
+                                .foregroundStyle(.primary)
                                 .font(.caption)
                         }
                     }
@@ -440,7 +563,7 @@ struct ProviderEditView: View {
                         } label: {
                             Label("По умолчанию", systemImage: "star.fill")
                         }
-                        .tint(.yellow)
+                        .tint(.gray)
                     }
                 }
                 .onDelete { draft.models.remove(atOffsets: $0) }

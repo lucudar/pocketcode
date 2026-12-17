@@ -32,6 +32,7 @@ final class Shell: ObservableObject {
     @Published var current: ChatTarget
     @Published var sidebarOpen = false
     @Published var recents: [RecentChat] = []
+    /// Set to open Settings; AppShell pushes it onto the navigation stack and clears the flag.
     @Published var showSettings = false
 
     init() {
@@ -133,9 +134,10 @@ struct AppShell: View {
         .background(Color.sidebarBackground.ignoresSafeArea())
         .environmentObject(shell)
         .environmentObject(router)
-        .sheet(isPresented: $shell.showSettings) {
-            SettingsView()
-                .environmentObject(settings)
+        .onChange(of: shell.showSettings) { _, show in
+            guard show else { return }
+            shell.showSettings = false
+            openSettings()
         }
         .onChange(of: shell.current) { _, _ in
             router.popToRoot()
@@ -146,6 +148,15 @@ struct AppShell: View {
                 shell.reloadRecents(projects: projects.projects)
             }
         }
+    }
+
+    /// Settings open as a screen in the main stack, like Projects. A sheet presented from the drawer
+    /// while it was animating closed often did not appear until the next layout pass.
+    private func openSettings() {
+        if shell.sidebarOpen { shell.setSidebar(false) }
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        router.popToRoot()
+        router.push(.settings)
     }
 
     private var mainStack: some View {
@@ -253,7 +264,7 @@ struct SidebarView: View {
             .padding(.horizontal, 14)
 
             VStack(spacing: 2) {
-                SidebarRow(icon: "plus.circle.fill", title: "Новый чат", tint: accent) {
+                SidebarRow(icon: "square.and.pencil", title: "Новый чат") {
                     shell.newChat(in: Workspace.general)
                 }
                 SidebarRow(icon: "folder", title: "Проекты") { navigate(.projects) }
@@ -301,8 +312,7 @@ struct SidebarView: View {
                 .frame(height: 0.5)
 
             Button {
-                shell.setSidebar(false)
-                shell.showSettings = true
+                navigate(.settings)
             } label: {
                 HStack(spacing: 12) {
                     Image(systemName: "gearshape")

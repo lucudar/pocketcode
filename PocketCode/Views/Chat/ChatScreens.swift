@@ -37,7 +37,7 @@ struct RemoteChatScreen: View {
 
     var body: some View {
         if let api = settings.api(for: server) {
-            RemoteChatHost(api: api, server: server, session: session)
+            RemoteChatHost(api: api, server: server, session: session, settings: settings)
         } else {
             ContentUnavailableView("Некорректный адрес сервера", systemImage: "exclamationmark.triangle")
         }
@@ -47,8 +47,8 @@ struct RemoteChatScreen: View {
 private struct RemoteChatHost: View {
     @StateObject private var controller: RemoteChatModel
 
-    init(api: OpenCodeAPI, server: ServerConfig, session: OCSession) {
-        _controller = StateObject(wrappedValue: RemoteChatModel(api: api, server: server, session: session))
+    init(api: OpenCodeAPI, server: ServerConfig, session: OCSession, settings: SettingsStore) {
+        _controller = StateObject(wrappedValue: RemoteChatModel(api: api, server: server, session: session, settings: settings))
     }
 
     var body: some View {
@@ -150,7 +150,7 @@ struct ModelPickerView: View {
             )) {
                 Label("Thinking", systemImage: "brain")
             }
-            .tint(accent)
+            .tint(Color.toggleTint)
             if effort.wrappedValue.isOn {
                 Picker("Effort", selection: Binding(
                     get: { effort.wrappedValue },

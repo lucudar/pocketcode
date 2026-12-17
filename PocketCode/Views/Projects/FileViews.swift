@@ -64,7 +64,7 @@ struct FileBrowserView: View {
                     } label: {
                         Label("Переименовать", systemImage: "pencil")
                     }
-                    .tint(.orange)
+                    .tint(.gray)
                 }
                 .contextMenu {
                     Button {

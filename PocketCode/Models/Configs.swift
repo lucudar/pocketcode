@@ -38,6 +38,13 @@ extension ProviderConfig {
     }
 }
 
+/// A named system prompt. Several can be kept; one is the default and any chat can pick another.
+struct SystemPrompt: Codable, Identifiable, Hashable {
+    var id: String = UUID().uuidString
+    var name: String
+    var text: String
+}
+
 /// A remote MCP server (Streamable HTTP transport).
 struct MCPServerConfig: Codable, Identifiable, Hashable {
     var id: String = UUID().uuidString

@@ -1,21 +1,19 @@
 import SwiftUI
 import UIKit
 
-/// Rounded gradient tile with an SF Symbol — the app's main visual motif.
+/// Rounded monochrome tile with an SF Symbol. `color` is kept for call sites but the app is black and white.
 struct IconTile: View {
     let symbol: String
-    let color: Color
+    var color: Color = .primary
     var size: CGFloat = 36
 
     var body: some View {
         Image(systemName: symbol)
-            .font(.system(size: size * 0.45, weight: .semibold))
-            .foregroundStyle(.white)
+            .font(.system(size: size * 0.42, weight: .semibold))
+            .foregroundStyle(Color.primary)
             .frame(width: size, height: size)
-            .background(
-                LinearGradient(colors: [color.opacity(0.85), color], startPoint: .topLeading, endPoint: .bottomTrailing),
-                in: RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
-            )
+            .background(Color.subtleFill, in: RoundedRectangle(cornerRadius: size * 0.28, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: size * 0.28, style: .continuous).stroke(Color.hairline, lineWidth: 0.5))
     }
 }
 
@@ -25,16 +23,11 @@ struct LetterTile: View {
     var size: CGFloat = 44
 
     var body: some View {
-        let color = Palette.color(for: name)
         Text(String(name.prefix(1)).uppercased())
             .font(.system(size: size * 0.44, weight: .bold, design: .rounded))
-            .foregroundStyle(.white)
+            .foregroundStyle(Color.onMono)
             .frame(width: size, height: size)
-            .background(
-                LinearGradient(colors: [color.opacity(0.75), color], startPoint: .topLeading, endPoint: .bottomTrailing),
-                in: RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
-            )
-            .shadow(color: color.opacity(0.25), radius: 6, y: 3)
+            .background(Color.mono, in: RoundedRectangle(cornerRadius: size * 0.28, style: .continuous))
     }
 }
 
@@ -161,9 +154,9 @@ struct ActionTile: View {
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 14)
-            .foregroundStyle(prominent ? Color.white : color)
+            .foregroundStyle(prominent ? Color.onMono : Color.primary)
             .background(
-                prominent ? AnyShapeStyle(color.gradient) : AnyShapeStyle(color.opacity(0.12)),
+                prominent ? Color.mono : Color.subtleFill,
                 in: RoundedRectangle(cornerRadius: 16, style: .continuous)
             )
         }

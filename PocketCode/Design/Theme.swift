@@ -56,7 +56,7 @@ enum AppearanceChoice: String, CaseIterable, Codable, Identifiable {
 }
 
 private struct AccentKey: EnvironmentKey {
-    static let defaultValue: Color = AccentChoice.orange.color
+    static let defaultValue: Color = Color.mono
 }
 
 private struct SerifTextKey: EnvironmentKey {
@@ -79,23 +79,26 @@ extension EnvironmentValues {
 // MARK: - Colors
 
 extension Color {
-    static let groupedBackground = Color(uiColor: .systemGroupedBackground)
-    static let cardBackground = Color(uiColor: .secondarySystemGroupedBackground)
-    static let softFill = Color(uiColor: .secondarySystemBackground)
+    static let groupedBackground = dynamic(light: hex(0xF4F4F4), dark: hex(0x000000))
+    static let cardBackground = dynamic(light: hex(0xFFFFFF), dark: hex(0x111111))
+    static let softFill = dynamic(light: hex(0xF2F2F2), dark: hex(0x141414))
 
-    static let codeBackground = Color(uiColor: UIColor { trait in
-        trait.userInterfaceStyle == .dark
-            ? UIColor(red: 0.075, green: 0.078, blue: 0.09, alpha: 1)
-            : UIColor(red: 0.962, green: 0.965, blue: 0.975, alpha: 1)
-    })
+    static let codeBackground = dynamic(light: hex(0xF5F5F5), dark: hex(0x0C0C0C))
 
-    // Warm, quiet surfaces for the minimal chat-first look.
-    static let appBackground = dynamic(light: hex(0xFAF9F6), dark: hex(0x1F1E1C))
-    static let sidebarBackground = dynamic(light: hex(0xF2F0EB), dark: hex(0x171615))
-    static let surface = dynamic(light: hex(0xFFFFFF), dark: hex(0x2B2927))
-    static let userBubble = dynamic(light: hex(0xEDEAE4), dark: hex(0x35332F))
-    static let subtleFill = dynamic(light: hex(0xEFECE6), dark: hex(0x2B2927))
-    static let hairline = dynamic(light: UIColor(white: 0, alpha: 0.09), dark: UIColor(white: 1, alpha: 0.10))
+    // Strictly black and white: neutral grays only, no tinted surfaces.
+    static let appBackground = dynamic(light: hex(0xFFFFFF), dark: hex(0x000000))
+    static let sidebarBackground = dynamic(light: hex(0xF6F6F6), dark: hex(0x0A0A0A))
+    static let surface = dynamic(light: hex(0xFFFFFF), dark: hex(0x141414))
+    static let userBubble = dynamic(light: hex(0xF0F0F0), dark: hex(0x1C1C1C))
+    static let subtleFill = dynamic(light: hex(0xF0F0F0), dark: hex(0x1A1A1A))
+    static let hairline = dynamic(light: UIColor(white: 0, alpha: 0.10), dark: UIColor(white: 1, alpha: 0.12))
+
+    /// The one accent of the app: black in light mode, white in dark mode.
+    static let mono = dynamic(light: hex(0x000000), dark: hex(0xFFFFFF))
+    /// Text and icons drawn on top of `mono`.
+    static let onMono = dynamic(light: hex(0xFFFFFF), dark: hex(0x000000))
+    /// Switches: a white track would hide the white knob in dark mode.
+    static let toggleTint = dynamic(light: hex(0x000000), dark: hex(0x8E8E93))
 
     static func dynamic(light: UIColor, dark: UIColor) -> Color {
         Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? dark : light })
@@ -112,7 +115,7 @@ extension Color {
 }
 
 enum Palette {
-    static let tiles: [Color] = [.orange, .pink, .purple, .indigo, .blue, .teal, .green, .mint, .cyan, .red]
+    static let tiles: [Color] = [Color.mono]
 
     static func color(for name: String) -> Color {
         let sum = name.unicodeScalars.reduce(0) { $0 &+ Int($1.value) }
@@ -137,48 +140,48 @@ struct ToolStyle {
 
     static func of(_ name: String) -> ToolStyle {
         switch name.lowercased() {
-        case "read": return ToolStyle(icon: "doc.text.magnifyingglass", color: .blue, label: "Чтение")
-        case "write": return ToolStyle(icon: "square.and.pencil", color: .green, label: "Запись")
-        case "edit", "multiedit", "patch": return ToolStyle(icon: "pencil.line", color: .orange, label: "Правка")
-        case "list", "ls": return ToolStyle(icon: "folder", color: .gray, label: "Список")
-        case "glob": return ToolStyle(icon: "doc.on.doc", color: .teal, label: "Поиск файлов")
-        case "grep": return ToolStyle(icon: "magnifyingglass", color: .teal, label: "Поиск")
-        case "bash", "shell": return ToolStyle(icon: "terminal", color: .purple, label: "Терминал")
-        case "webfetch", "fetch": return ToolStyle(icon: "globe", color: .indigo, label: "Веб")
-        case "delete": return ToolStyle(icon: "trash", color: .red, label: "Удаление")
-        case "move": return ToolStyle(icon: "arrow.right.doc.on.clipboard", color: .mint, label: "Перемещение")
-        case "todowrite", "todoread": return ToolStyle(icon: "checklist", color: .pink, label: "Задачи")
-        case "task": return ToolStyle(icon: "person.2", color: .cyan, label: "Агент")
+        case "read": return ToolStyle(icon: "doc.text.magnifyingglass", color: .secondary, label: "Чтение")
+        case "write": return ToolStyle(icon: "square.and.pencil", color: .secondary, label: "Запись")
+        case "edit", "multiedit", "patch": return ToolStyle(icon: "pencil.line", color: .secondary, label: "Правка")
+        case "list", "ls": return ToolStyle(icon: "folder", color: .secondary, label: "Список")
+        case "glob": return ToolStyle(icon: "doc.on.doc", color: .secondary, label: "Поиск файлов")
+        case "grep": return ToolStyle(icon: "magnifyingglass", color: .secondary, label: "Поиск")
+        case "bash", "shell": return ToolStyle(icon: "terminal", color: .secondary, label: "Терминал")
+        case "webfetch", "fetch": return ToolStyle(icon: "globe", color: .secondary, label: "Веб")
+        case "delete": return ToolStyle(icon: "trash", color: .secondary, label: "Удаление")
+        case "move": return ToolStyle(icon: "arrow.right.doc.on.clipboard", color: .secondary, label: "Перемещение")
+        case "todowrite", "todoread": return ToolStyle(icon: "checklist", color: .secondary, label: "Задачи")
+        case "task": return ToolStyle(icon: "person.2", color: .secondary, label: "Агент")
         default:
-            if name.hasPrefix("mcp__") { return ToolStyle(icon: "puzzlepiece.extension", color: .gray, label: "MCP") }
-            return ToolStyle(icon: "wrench.and.screwdriver", color: .gray, label: name)
+            if name.hasPrefix("mcp__") { return ToolStyle(icon: "puzzlepiece.extension", color: .secondary, label: "MCP") }
+            return ToolStyle(icon: "wrench.and.screwdriver", color: .secondary, label: name)
         }
     }
 }
 
 enum FileIcons {
     static func icon(for name: String, isDir: Bool) -> (symbol: String, color: Color) {
-        if isDir { return ("folder.fill", .blue) }
+        if isDir { return ("folder.fill", .primary) }
         let ext = (name as NSString).pathExtension.lowercased()
         switch ext {
-        case "swift": return ("swift", .orange)
-        case "py": return ("chevron.left.forwardslash.chevron.right", .blue)
-        case "js", "mjs", "cjs", "jsx": return ("curlybraces", .yellow)
-        case "ts", "tsx": return ("curlybraces", .blue)
-        case "json": return ("curlybraces.square", .gray)
-        case "html", "htm": return ("globe", .orange)
-        case "css", "scss", "sass": return ("paintbrush", .pink)
+        case "swift": return ("swift", .secondary)
+        case "py": return ("chevron.left.forwardslash.chevron.right", .secondary)
+        case "js", "mjs", "cjs", "jsx": return ("curlybraces", .secondary)
+        case "ts", "tsx": return ("curlybraces", .secondary)
+        case "json": return ("curlybraces.square", .secondary)
+        case "html", "htm": return ("globe", .secondary)
+        case "css", "scss", "sass": return ("paintbrush", .secondary)
         case "md", "markdown", "txt": return ("doc.plaintext", .secondary)
-        case "png", "jpg", "jpeg", "gif", "webp", "heic", "svg": return ("photo", .purple)
-        case "sh", "bash", "zsh": return ("terminal", .green)
-        case "yml", "yaml", "toml", "ini", "conf": return ("gearshape", .gray)
-        case "go": return ("chevron.left.forwardslash.chevron.right", .cyan)
-        case "rs": return ("gearshape.2", .orange)
-        case "java", "kt", "kts": return ("cup.and.saucer", .red)
-        case "c", "h", "cpp", "hpp", "cc", "m", "mm": return ("c.square", .indigo)
-        case "rb": return ("diamond", .red)
-        case "php": return ("p.square", .indigo)
-        case "lock": return ("lock", .gray)
+        case "png", "jpg", "jpeg", "gif", "webp", "heic", "svg": return ("photo", .secondary)
+        case "sh", "bash", "zsh": return ("terminal", .secondary)
+        case "yml", "yaml", "toml", "ini", "conf": return ("gearshape", .secondary)
+        case "go": return ("chevron.left.forwardslash.chevron.right", .secondary)
+        case "rs": return ("gearshape.2", .secondary)
+        case "java", "kt", "kts": return ("cup.and.saucer", .secondary)
+        case "c", "h", "cpp", "hpp", "cc", "m", "mm": return ("c.square", .secondary)
+        case "rb": return ("diamond", .secondary)
+        case "php": return ("p.square", .secondary)
+        case "lock": return ("lock", .secondary)
         default: return ("doc", .secondary)
         }
     }

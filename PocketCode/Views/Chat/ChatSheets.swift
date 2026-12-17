@@ -232,7 +232,7 @@ struct TerminalSheet: View {
                                     VStack(alignment: .leading, spacing: 4) {
                                         HStack(spacing: 6) {
                                             Text(entry.byAgent ? "агент $" : "$")
-                                                .foregroundStyle(entry.byAgent ? Color.purple : Color.green)
+                                                .foregroundStyle(entry.byAgent ? Color.secondary : Color.primary)
                                             Text(entry.command)
                                                 .foregroundStyle(.primary)
                                             if entry.running { ProgressView().controlSize(.mini) }
@@ -260,7 +260,7 @@ struct TerminalSheet: View {
                     .background(Color.codeBackground)
 
                     HStack(spacing: 8) {
-                        Text("$").font(.system(.body, design: .monospaced).weight(.semibold)).foregroundStyle(.green)
+                        Text("$").font(.system(.body, design: .monospaced).weight(.semibold)).foregroundStyle(.primary)
                         TextField("команда", text: $command)
                             .font(.system(.body, design: .monospaced))
                             .textInputAutocapitalization(.never)
@@ -367,7 +367,7 @@ struct ContextRing: View {
             Circle().stroke(Color.secondary.opacity(0.25), lineWidth: 2.5)
             Circle()
                 .trim(from: 0, to: min(1, max(0.02, fraction)))
-                .stroke(fraction > 0.8 ? Color.orange : Color.secondary, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                .stroke(fraction > 0.8 ? Color.primary : Color.secondary, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
                 .rotationEffect(.degrees(-90))
         }
         .frame(width: 16, height: 16)

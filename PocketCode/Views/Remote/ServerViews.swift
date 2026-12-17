@@ -43,7 +43,7 @@ struct ServerView: View {
                         ActionTile(icon: "plus.bubble.fill", title: creating ? "Создаю…" : "Новый чат", color: accent, prominent: true) {
                             Task { await createSession() }
                         }
-                        ActionTile(icon: "folder.fill", title: "Файлы", color: .blue) {
+                        ActionTile(icon: "folder.fill", title: "Файлы", color: .primary) {
                             router.push(.remoteFiles(server, ""))
                         }
                         ActionTile(icon: "slider.horizontal.3", title: "Настройки", color: .gray) {
@@ -61,7 +61,7 @@ struct ServerView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Label("Не удалось подключиться", systemImage: "wifi.exclamationmark")
                             .font(.headline)
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(.secondary)
                         Text(errorText)
                             .font(.footnote)
                             .foregroundStyle(.secondary)

@@ -171,8 +171,8 @@ struct SessionRow: View {
                             .font(.caption2.weight(.medium))
                             .padding(.horizontal, 7)
                             .padding(.vertical, 3)
-                            .background(Color.blue.opacity(0.12), in: Capsule())
-                            .foregroundStyle(.blue)
+                            .background(Color.subtleFill, in: Capsule())
+                            .foregroundStyle(.primary)
                     }
                 }
             }

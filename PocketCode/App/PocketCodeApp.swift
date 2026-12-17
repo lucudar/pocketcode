@@ -10,8 +10,8 @@ struct PocketCodeApp: App {
             AppShell()
                 .environmentObject(settings)
                 .environmentObject(projects)
-                .environment(\.accent, settings.accent.color)
-                .tint(settings.accent.color)
+                .environment(\.accent, Color.mono)
+                .tint(Color.mono)
                 .preferredColorScheme(settings.appearance.colorScheme)
         }
     }

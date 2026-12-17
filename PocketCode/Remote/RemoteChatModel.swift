@@ -9,18 +9,43 @@ final class RemoteChatModel: ChatController {
     private var eventTask: Task<Void, Never>?
     private var sendTask: Task<Void, Never>?
     private var defaults: [String: String] = [:]
+    private var contextLimits: [String: Int] = [:]
+    private let settings: SettingsStore
 
-    init(api: OpenCodeAPI, server: ServerConfig, session: OCSession) {
+    init(api: OpenCodeAPI, server: ServerConfig, session: OCSession, settings: SettingsStore) {
         self.api = api
+        self.settings = settings
         self.server = server
         self.sessionID = session.id
         super.init()
         title = session.title
+        promptID = UserDefaults.standard.string(forKey: promptKey)
     }
+
+    private var promptKey: String { "remotePrompt.\(sessionID)" }
 
     override var isRemote: Bool { true }
     override var contextLabel: String { server.name }
     override var contextServer: ServerConfig? { server }
+    override var supportsEditing: Bool { true }
+    override var supportsCompaction: Bool { true }
+    override var supportsPrompts: Bool { true }
+
+    override var contextWindow: Int {
+        guard let ref = effectiveModel else { return 0 }
+        return contextLimits["\(ref.providerID)/\(ref.modelID)"] ?? SettingsStore.guessContextWindow(ref.modelID)
+    }
+
+    /// The chosen model, or the server's default one.
+    private var effectiveModel: ModelRef? {
+        if let model { return model }
+        if let last = messages.last(where: { $0.role == .assistant && $0.model != nil })?.model,
+           let provider = defaults.first(where: { $0.value == last })?.key ?? defaults.keys.sorted().first {
+            return ModelRef(providerID: provider, modelID: last)
+        }
+        guard let first = defaults.sorted(by: { $0.key < $1.key }).first else { return nil }
+        return ModelRef(providerID: first.key, modelID: first.value)
+    }
 
     override var modelLabel: String {
         if let model { return model.short }
@@ -39,33 +64,77 @@ final class RemoteChatModel: ChatController {
         eventTask = nil
     }
 
+    override func appBecameActive() {
+        startEvents()
+        Task { await reload() }
+    }
+
+    override func setPrompt(_ id: String?) {
+        promptID = id
+        UserDefaults.standard.set(id, forKey: promptKey)
+    }
+
     override func send(_ text: String, attachments: [PendingAttachment]) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || !attachments.isEmpty, !isRunning else { return }
         errorBanner = nil
         var localParts: [ChatPart] = attachments.map { ChatPart(kind: .file($0.name)) }
         if !trimmed.isEmpty { localParts.append(ChatPart(kind: .text(trimmed))) }
+        let knownIDs = Set(messages.map(\.id))
         messages.append(ChatMessage(id: "local-\(UUID().uuidString)", role: .user, parts: localParts))
         let files = attachments.map { OpenCodeAPI.FilePart(name: $0.name, mime: $0.mime, data: $0.data) }
         isRunning = true
         let model = self.model
         let agent = mode.rawValue
+        let system = settings.prompt(forChat: promptID)?.text
         sendTask = Task { [weak self] in
             guard let self else { return }
             do {
-                try await self.api.prompt(self.sessionID, text: trimmed, files: files, model: model, agent: agent)
+                try await self.api.prompt(self.sessionID, text: trimmed, files: files, model: model, agent: agent, system: system)
+                await self.reload()
             } catch {
-                if !Task.isCancelled {
-                    self.errorBanner = (error as? LLMError)?.message ?? error.localizedDescription
-                    Haptics.error()
-                }
+                if Task.isCancelled { return }
+                // The connection dropped (e.g. the phone went to sleep) but the server keeps working:
+                // follow the session until it's done instead of reporting an error.
+                await self.followUntilIdle(knownIDs: knownIDs, draft: trimmed, error: error)
             }
-            await self.reload()
-            self.isRunning = false
+            if !Task.isCancelled { self.finishRun(quiet: true) }
+        }
+    }
+
+    /// Polls the session after the prompt request failed, until the reply is finished.
+    private func followUntilIdle(knownIDs: Set<String>, draft: String, error: Error) async {
+        var misses = 0
+        var attempt = 0
+        while !Task.isCancelled && isRunning {
+            attempt += 1
+            retryNote = attempt == 1 ? nil : "Связь восстанавливается…"
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            guard let loaded = try? await api.messages(sessionID) else {
+                retryNote = "Нет связи с \(server.name) — жду…"
+                continue
+            }
+            retryNote = nil
+            apply(loaded: loaded, revert: nil)
+            let fresh = loaded.filter { !knownIDs.contains($0.id) }
+            if fresh.isEmpty {
+                misses += 1
+                // The server never got the message.
+                if misses >= 3 {
+                    messages.removeAll { $0.id.hasPrefix("local-") }
+                    errorBanner = (error as? LLMError)?.message ?? error.localizedDescription
+                    restoredDraft = draft
+                    Haptics.error()
+                    return
+                }
+                continue
+            }
+            if let last = loaded.last, last.role == .assistant, !last.streaming { return }
         }
     }
 
     override func stop() {
+        if isRunning { stopRequested = true }
         Task { try? await api.abort(sessionID) }
     }
 
@@ -90,17 +159,124 @@ final class RemoteChatModel: ChatController {
         }
     }
 
+    // MARK: Compaction
+
+    override func compact() {
+        guard !isRunning else { return }
+        guard let ref = effectiveModel else {
+            errorBanner = "Не удалось определить модель для сжатия."
+            return
+        }
+        isRunning = true
+        isCompacting = true
+        sendTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await self.api.summarize(self.sessionID, model: ref)
+                Haptics.success()
+            } catch {
+                if !Task.isCancelled {
+                    self.errorBanner = "Не удалось сжать контекст: \((error as? LLMError)?.message ?? error.localizedDescription)"
+                }
+            }
+            await self.reload()
+            self.isCompacting = false
+            self.finishRun(quiet: true)
+        }
+    }
+
+    // MARK: Editing history (opencode reverts the files too)
+
+    private func serverIndex(_ messageID: String) -> Int? {
+        guard !messageID.hasPrefix("local-") else { return nil }
+        return messages.firstIndex { $0.id == messageID }
+    }
+
+    private func userIndex(atOrBefore index: Int) -> Int? {
+        var i = index
+        while i >= 0 {
+            if messages[i].role == .user { return i }
+            i -= 1
+        }
+        return nil
+    }
+
+    private func revertAndSend(from u: Int, text: String) {
+        let id = messages[u].id
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await self.api.revert(self.sessionID, messageID: id)
+                if let i = self.messages.firstIndex(where: { $0.id == id }) { self.messages.removeSubrange(i...) }
+                self.send(text, attachments: [])
+            } catch {
+                self.errorBanner = "Не удалось откатить: \((error as? LLMError)?.message ?? error.localizedDescription)"
+                Haptics.error()
+            }
+        }
+    }
+
+    override func edit(messageID: String, text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !isRunning, !trimmed.isEmpty, let u = serverIndex(messageID) else { return }
+        revertAndSend(from: u, text: trimmed)
+    }
+
+    override func retry(from messageID: String) {
+        guard !isRunning, let i = serverIndex(messageID), let u = userIndex(atOrBefore: i) else { return }
+        let text = messages[u].plainText
+        guard !text.isEmpty else { return }
+        revertAndSend(from: u, text: text)
+    }
+
+    override func rewind(to messageID: String) {
+        guard !isRunning, let u = serverIndex(messageID) else { return }
+        let text = messages[u].plainText
+        let id = messages[u].id
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await self.api.revert(self.sessionID, messageID: id)
+                if let i = self.messages.firstIndex(where: { $0.id == id }) { self.messages.removeSubrange(i...) }
+                self.restoredDraft = text
+                Haptics.success()
+            } catch {
+                self.errorBanner = "Не удалось откатить: \((error as? LLMError)?.message ?? error.localizedDescription)"
+            }
+        }
+    }
+
     // MARK: Loading
 
     func reload() async {
         do {
             let loaded = try await api.messages(sessionID)
-            messages = loaded
-            if let last = loaded.last, last.role == .assistant, last.streaming {
+            let info = try? await api.session(sessionID)
+            apply(loaded: loaded, revert: info?["revert"]?["messageID"]?.string)
+            if let last = messages.last, last.role == .assistant, last.streaming {
                 isRunning = true
             }
         } catch {
             if messages.isEmpty { errorBanner = (error as? LLMError)?.message ?? error.localizedDescription }
+        }
+    }
+
+    /// Replaces the transcript, hiding messages undone with "revert" and empty service messages.
+    private func apply(loaded: [ChatMessage], revert: String?) {
+        var list = loaded
+        if let revert, let cut = list.firstIndex(where: { $0.id == revert }) {
+            list.removeSubrange(cut...)
+        }
+        list.removeAll { $0.role == .user && $0.parts.isEmpty }
+        let pending = messages.filter { $0.id.hasPrefix("local-") }
+        let serverHasUser = list.count > messages.filter({ !$0.id.hasPrefix("local-") }).count
+        messages = serverHasUser ? list : list + pending
+        updateContextTokens()
+    }
+
+    private func updateContextTokens() {
+        if let tokens = messages.last(where: { $0.role == .assistant && ($0.usageTokens ?? 0) > 0 })?.usageTokens {
+            contextTokens = tokens
         }
     }
 
@@ -109,6 +285,8 @@ final class RemoteChatModel: ChatController {
             let result = try await api.modelGroups()
             modelGroups = result.groups
             defaults = result.defaults
+            contextLimits = result.limits
+            objectWillChange.send()
         } catch {
             modelGroups = []
         }
@@ -160,6 +338,7 @@ final class RemoteChatModel: ChatController {
             if info["role"]?.string == "assistant" && info["time"]?["completed"] == nil {
                 isRunning = true
             }
+            updateContextTokens()
 
         case "message.part.updated":
             guard let raw = props?["part"], belongs(raw["sessionID"]),
@@ -223,13 +402,14 @@ final class RemoteChatModel: ChatController {
         }
     }
 
-    private func finishRun() {
+    private func finishRun(quiet: Bool = false) {
         guard isRunning else { return }
-        isRunning = false
         for i in messages.indices where messages[i].streaming {
             messages[i].isStreaming = false
         }
-        Haptics.success()
+        updateContextTokens()
+        isRunning = false
+        if !quiet { Haptics.success() }
     }
 
     private func upsert(part: ChatPart, messageID: String) {

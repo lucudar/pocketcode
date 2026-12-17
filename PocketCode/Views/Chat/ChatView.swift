@@ -10,6 +10,7 @@ struct ChatView: View {
     @EnvironmentObject private var shell: Shell
     @EnvironmentObject private var router: Router
     @Environment(\.accent) private var accent
+    @Environment(\.scenePhase) private var scenePhase
 
     @State private var draft = ""
     @FocusState private var inputFocused: Bool
@@ -111,12 +112,6 @@ struct ChatView: View {
         .sheet(item: $changesToShow) { box in
             ChangesSheet(changes: box.changes)
         }
-        .sheet(item: $editing) { message in
-            EditMessageSheet(text: message.plainText) { text in
-                controller.edit(messageID: message.id, text: text)
-            }
-            .presentationDetents([.medium, .large])
-        }
         .sheet(isPresented: $showTerminal) {
             TerminalSheet(controller: controller) { shell.showSettings = true }
                 .presentationDetents([.medium, .large])
@@ -141,6 +136,9 @@ struct ChatView: View {
         .fileImporter(isPresented: $showFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             addFiles(result)
         }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { controller.appBecameActive() }
+        }
         .onChange(of: controller.restoredDraft) { _, text in
             guard let text else { return }
             draft = text
@@ -149,6 +147,8 @@ struct ChatView: View {
         }
         .animation(.snappy, value: controller.permission)
         .animation(.snappy, value: controller.errorBanner)
+        .animation(.snappy, value: controller.isRunning)
+        .animation(.snappy, value: editing?.id)
         .animation(.easeOut(duration: 0.2), value: isEmpty)
     }
 
@@ -268,11 +268,9 @@ struct ChatView: View {
                     inputFocused = true
                 }
             }
-            if controller.isCompacting {
-                Label("Сжимаю контекст…", systemImage: "arrow.down.right.and.arrow.up.left")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .modifier(Shimmer(active: true))
+            if controller.isRunning && controller.permission == nil {
+                AgentStatusBar(state: controller.liveState(), note: controller.retryNote)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
             }
             Composer(
                 text: $draft,
@@ -280,9 +278,12 @@ struct ChatView: View {
                 isRunning: controller.isRunning,
                 attachments: attachments,
                 modelLabel: modelButtonLabel,
+                editingLabel: editing.map { _ in "Изменение сообщения" },
+                hasChips: hasChips,
                 menu: { composerMenu },
                 chips: { composerChips },
                 trailing: { contextGauge },
+                onCancelEdit: cancelEdit,
                 onRemoveAttachment: { item in
                     withAnimation(.snappy) { attachments.removeAll { $0.id == item.id } }
                 },
@@ -306,16 +307,35 @@ struct ChatView: View {
 
     // MARK: Composer pieces
 
+    private var hasChips: Bool {
+        controller.mode == .plan || controller.sshHost != nil || controller.contextServer != nil
+            || !(controller.contextProject?.isGeneral ?? true) || promptChipVisible
+    }
+
+    private var promptChipVisible: Bool {
+        controller.supportsPrompts && controller.promptID != nil
+    }
+
     @ViewBuilder
     private var composerChips: some View {
         if controller.mode == .plan {
-            ChipButton(icon: "map", text: "План", tint: .blue) {
+            ChipButton(icon: "map", text: "План", tint: .primary, closable: true) {
                 controller.setMode(.build)
                 Haptics.selection()
             }
         }
+        if promptChipVisible {
+            Menu {
+                promptPicker
+            } label: {
+                ChipLabel(icon: "text.quote", text: promptName, tint: .primary)
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+        }
         if let host = controller.sshHost {
-            ChipButton(icon: "terminal", text: host.name, tint: .purple) {
+            ChipButton(icon: "terminal", text: host.name, tint: nil) {
                 showTerminal = true
             }
         }
@@ -323,6 +343,26 @@ struct ChatView: View {
             ChipLabel(icon: "desktopcomputer", text: server.name, tint: nil)
         } else if let project = controller.contextProject, !project.isGeneral {
             ChipLabel(icon: "folder", text: project.name, tint: nil)
+        }
+    }
+
+    private var promptName: String {
+        guard let prompt = settings.prompt(forChat: controller.promptID) else { return "Без промпта" }
+        return prompt.name
+    }
+
+    @ViewBuilder
+    private var promptPicker: some View {
+        Picker("Системный промпт", selection: Binding(
+            get: { controller.promptID ?? "default" },
+            set: { controller.setPrompt($0 == "default" ? nil : $0); Haptics.selection() }
+        )) {
+            Label("По умолчанию" + (settings.activePrompt.map { " (\($0.name))" } ?? ""), systemImage: "star")
+                .tag("default")
+            ForEach(settings.systemPrompts) { prompt in
+                Label(prompt.name, systemImage: "text.quote").tag(prompt.id)
+            }
+            Label("Без промпта", systemImage: "nosign").tag(SettingsStore.noPromptID)
         }
     }
 
@@ -340,9 +380,13 @@ struct ChatView: View {
                 }
             } label: {
                 ContextRing(fraction: Double(controller.contextTokens) / Double(controller.contextWindow))
-                    .frame(width: 28, height: 34)
+                    .frame(width: 26, height: 32)
                     .contentShape(Rectangle())
             }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .fixedSize()
         }
     }
 
@@ -376,6 +420,27 @@ struct ChatView: View {
             ForEach(AgentMode.allCases) { mode in
                 Label("\(mode.title) — \(mode.subtitle)", systemImage: mode.icon).tag(mode)
             }
+        }
+        if controller.supportsPrompts {
+            Menu {
+                promptPicker
+                Divider()
+                Button {
+                    router.push(.settings)
+                } label: {
+                    Label("Настроить промпты", systemImage: "slider.horizontal.3")
+                }
+            } label: {
+                Label("Промпт: \(promptName)", systemImage: "text.quote")
+            }
+        }
+        if controller.supportsCompaction && !isEmpty {
+            Button {
+                controller.compact()
+            } label: {
+                Label("Сжать контекст", systemImage: "arrow.down.right.and.arrow.up.left")
+            }
+            .disabled(controller.isRunning)
         }
         if controller.supportsTerminal {
             Button {
@@ -428,12 +493,35 @@ struct ChatView: View {
 
     private func send() {
         let text = draft
+        if let message = editing {
+            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+            editing = nil
+            draft = ""
+            inputFocused = false
+            Haptics.tap()
+            controller.edit(messageID: message.id, text: text)
+            return
+        }
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty else { return }
         draft = ""
         let files = attachments
         attachments = []
         Haptics.tap()
         controller.send(text, attachments: files)
+    }
+
+    private func startEditing(_ message: ChatMessage) {
+        guard !controller.isRunning else { return }
+        editing = message
+        draft = message.plainText
+        inputFocused = true
+        Haptics.selection()
+    }
+
+    private func cancelEdit() {
+        editing = nil
+        draft = ""
+        Haptics.selection()
     }
 
     // MARK: Attachments
@@ -471,14 +559,16 @@ struct ChatView: View {
     private var turnActions: TurnActions {
         TurnActions(
             canEdit: controller.supportsEditing,
+            canSwitchVersions: controller.supportsVersions,
             isRunning: controller.isRunning,
             root: controller.workspaceRoot,
-            onEdit: { editing = $0 },
+            onEdit: { startEditing($0) },
             onRetry: { controller.retry(from: $0.id) },
             onRewind: { rewindTarget = $0 },
             onRevert: { controller.revertTurn($0.id) },
             onOpenPath: { openPath($0) },
-            onShowChanges: { changesToShow = ChangesBox(changes: $0) }
+            onShowChanges: { changesToShow = ChangesBox(changes: $0) },
+            onSwitchVersion: { message, index in controller.switchVersion(messageID: message.id, to: index) }
         )
     }
 
@@ -548,7 +638,7 @@ struct ChatGreeting: View {
         VStack(spacing: 12) {
             Image(systemName: "sparkle")
                 .font(.system(size: 30, weight: .medium))
-                .foregroundStyle(accent)
+                .foregroundStyle(.primary)
             Text(greeting)
                 .font(Typo.greeting)
                 .foregroundStyle(.primary)
@@ -633,15 +723,27 @@ struct ChipLabel: View {
     let icon: String
     let text: String
     let tint: Color?
+    var closable: Bool = false
 
     var body: some View {
-        Label(text, systemImage: icon)
-            .font(.footnote.weight(tint == nil ? .regular : .medium))
-            .foregroundStyle(tint ?? Color.secondary)
-            .lineLimit(1)
-            .padding(.horizontal, 10)
-            .frame(height: 34)
-            .background((tint ?? Color.secondary).opacity(tint == nil ? 0.1 : 0.12), in: Capsule())
+        HStack(spacing: 4) {
+            Image(systemName: icon)
+                .font(.system(size: 11, weight: .semibold))
+            Text(text)
+                .lineLimit(1)
+            if closable {
+                Image(systemName: "xmark")
+                    .font(.system(size: 8, weight: .bold))
+                    .opacity(0.6)
+            }
+        }
+        .font(.caption.weight(tint == nil ? .regular : .semibold))
+        .foregroundStyle(tint ?? Color.secondary)
+        .padding(.horizontal, 9)
+        .frame(height: 26)
+        .background(Color.subtleFill, in: Capsule())
+        .overlay(Capsule().stroke(tint == nil ? Color.clear : Color.hairline, lineWidth: 1))
+        .fixedSize()
     }
 }
 
@@ -649,13 +751,61 @@ struct ChipButton: View {
     let icon: String
     let text: String
     let tint: Color?
+    var closable: Bool = false
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            ChipLabel(icon: icon, text: text, tint: tint)
+            ChipLabel(icon: icon, text: text, tint: tint, closable: closable)
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// What the agent is doing right now, shown above the composer while it works.
+struct AgentStatusBar: View {
+    let state: AgentActivityAttributes.ContentState
+    let note: String?
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Group {
+                if state.phase == .waiting {
+                    Image(systemName: "hand.raised")
+                } else if state.phase == .retrying {
+                    Image(systemName: "wifi.exclamationmark")
+                } else {
+                    ProgressView().controlSize(.mini)
+                }
+            }
+            .font(.system(size: 11, weight: .semibold))
+            .frame(width: 14)
+            Text(note ?? state.action)
+                .font(.footnote)
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .contentTransition(.opacity)
+                .modifier(Shimmer(active: state.phase != .retrying))
+            Spacer(minLength: 6)
+            if state.steps > 0 {
+                Text("\(state.steps) " + ActionSummary.plural(state.steps, "шаг", "шага", "шагов"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            }
+            Text(timerInterval: state.startedAt...Date.distantFuture, countsDown: false)
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .frame(minWidth: 34, alignment: .trailing)
+                .fixedSize()
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 30)
+        .background(Color.surface, in: Capsule())
+        .overlay(Capsule().stroke(Color.hairline, lineWidth: 1))
+        .frame(maxWidth: 760)
+        .animation(.snappy, value: state.action)
     }
 }
 
@@ -665,22 +815,44 @@ struct Composer<MenuContent: View, Chips: View, Trailing: View>: View {
     let isRunning: Bool
     let attachments: [PendingAttachment]
     let modelLabel: String
+    var editingLabel: String? = nil
+    var hasChips: Bool = true
     @ViewBuilder let menu: () -> MenuContent
     @ViewBuilder let chips: () -> Chips
     @ViewBuilder let trailing: () -> Trailing
+    var onCancelEdit: () -> Void = {}
     let onRemoveAttachment: (PendingAttachment) -> Void
     let onModel: () -> Void
     let onSend: () -> Void
     let onStop: () -> Void
-
-    @Environment(\.accent) private var accent
 
     private var canSend: Bool {
         !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
+            if let editingLabel {
+                HStack(spacing: 6) {
+                    Image(systemName: "pencil")
+                        .font(.system(size: 11, weight: .semibold))
+                    Text(editingLabel)
+                        .font(.caption.weight(.semibold))
+                    Spacer()
+                    Button(action: onCancelEdit) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 22, height: 22)
+                            .background(Color.subtleFill, in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Отменить изменение")
+                }
+                .padding(.horizontal, 6)
+                .padding(.top, 2)
+            }
+
             if !attachments.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
@@ -715,31 +887,40 @@ struct Composer<MenuContent: View, Chips: View, Trailing: View>: View {
                 }
             }
 
+            if hasChips && editingLabel == nil {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        chips()
+                    }
+                    .padding(.horizontal, 2)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+            }
+
             TextField("Сообщение", text: $text, axis: .vertical)
                 .lineLimit(1...8)
                 .focused(focused)
                 .font(.body)
                 .padding(.horizontal, 6)
-                .padding(.top, attachments.isEmpty ? 6 : 0)
+                .padding(.top, attachments.isEmpty && !hasChips ? 4 : 0)
 
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 Menu {
                     menu()
                 } label: {
                     Image(systemName: "plus")
                         .font(.system(size: 16, weight: .medium))
                         .foregroundStyle(.primary)
-                        .frame(width: 34, height: 34)
+                        .frame(width: 32, height: 32)
                         .overlay(Circle().stroke(Color.hairline, lineWidth: 1))
                         .contentShape(Circle())
                 }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .menuIndicator(.hidden)
+                .fixedSize()
 
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        chips()
-                    }
-                }
-                .scrollBounceBehavior(.basedOnSize)
+                Spacer(minLength: 4)
 
                 trailing()
 
@@ -753,20 +934,22 @@ struct Composer<MenuContent: View, Chips: View, Trailing: View>: View {
                     }
                     .font(.footnote.weight(.medium))
                     .foregroundStyle(.secondary)
-                    .frame(maxWidth: 170, alignment: .trailing)
+                    .padding(.horizontal, 6)
+                    .frame(height: 32)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .layoutPriority(1)
+                .layoutPriority(-1)
 
                 Button {
                     if isRunning { onStop() } else { onSend() }
                 } label: {
-                    Image(systemName: isRunning ? "stop.fill" : "arrow.up")
+                    Image(systemName: isRunning ? "stop.fill" : (editingLabel == nil ? "arrow.up" : "checkmark"))
                         .font(.system(size: isRunning ? 12 : 15, weight: .bold))
-                        .foregroundStyle(isRunning ? Color.appBackground : Color.white)
-                        .frame(width: 34, height: 34)
+                        .foregroundStyle(isRunning || canSend ? Color.onMono : Color.secondary)
+                        .frame(width: 32, height: 32)
                         .background(
-                            Circle().fill(isRunning ? Color.primary : (canSend ? accent : Color.secondary.opacity(0.3)))
+                            Circle().fill(isRunning || canSend ? Color.mono : Color.subtleFill)
                         )
                         .contentTransition(.symbolEffect(.replace))
                 }
@@ -784,6 +967,7 @@ struct Composer<MenuContent: View, Chips: View, Trailing: View>: View {
         )
         .shadow(color: .black.opacity(0.06), radius: 14, y: 4)
         .animation(.snappy, value: attachments)
+        .animation(.snappy, value: editingLabel)
     }
 }
 
@@ -796,7 +980,7 @@ struct ErrorBanner: View {
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: "exclamationmark.circle")
-                .foregroundStyle(.orange)
+                .foregroundStyle(.primary)
             Text(text)
                 .font(.footnote)
                 .lineLimit(4)
@@ -837,8 +1021,14 @@ struct PermissionCard: View {
                 Spacer()
                 Button("Всегда") { respond("always") }
                     .buttonStyle(.bordered)
-                Button("Разрешить") { respond("once") }
-                    .buttonStyle(.borderedProminent)
+                    .tint(.primary)
+                Button {
+                    respond("once")
+                } label: {
+                    Text("Разрешить").foregroundStyle(Color.onMono)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Color.mono)
             }
             .controlSize(.small)
         }
