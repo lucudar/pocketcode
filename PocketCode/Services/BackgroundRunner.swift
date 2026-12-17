@@ -202,10 +202,10 @@ final class LiveActivityCenter {
     private func endAll() {
         for key in Array(activities.keys) {
             if let state = lastSent[key] {
-                var final = state
-                final.phase = .stopped
-                final.endedAt = Date()
-                end(key: key, state: final)
+                var stopped = state
+                stopped.phase = .stopped
+                stopped.endedAt = Date()
+                end(key: key, state: stopped)
             }
         }
         activities = [:]

@@ -299,8 +299,12 @@ enum OCMapper {
             m.error = nil
         }
         if let tokens = info["tokens"], !tokens.isNull {
-            let total = (tokens["input"]?.int ?? 0) + (tokens["output"]?.int ?? 0) + (tokens["reasoning"]?.int ?? 0)
-                + (tokens["cache"]?["read"]?.int ?? 0) + (tokens["cache"]?["write"]?.int ?? 0)
+            let input: Int = tokens["input"]?.int ?? 0
+            let output: Int = tokens["output"]?.int ?? 0
+            let reasoning: Int = tokens["reasoning"]?.int ?? 0
+            let cacheRead: Int = tokens["cache"]?["read"]?.int ?? 0
+            let cacheWrite: Int = tokens["cache"]?["write"]?.int ?? 0
+            let total = input + output + reasoning + cacheRead + cacheWrite
             if total > 0 { m.usageTokens = total }
         }
         let completed = info["time"]?["completed"]
