@@ -145,7 +145,7 @@ struct ProjectView: View {
         .warmBackground()
         .navigationTitle(live.name)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(Color.appBackground, for: .navigationBar)
+        .navBarBackground()
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Поиск по чатам")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -177,7 +177,7 @@ struct ProjectView: View {
             TextField("Название", text: $renameText)
             Button("Сохранить") {
                 if let chat = chatToRename {
-                    SessionStore.rename(chat.id, project: live.url, to: renameText)
+                    ChatActions.rename(chat.id, in: live, to: renameText, shell: shell)
                     reload()
                 }
                 chatToRename = nil
@@ -186,8 +186,7 @@ struct ProjectView: View {
         }
         .confirmationDialog("Удалить все чаты проекта?", isPresented: $confirmClear, titleVisibility: .visible) {
             Button("Удалить \(Fmt.plural(sessions.count, "чат", "чата", "чатов"))", role: .destructive) {
-                projects.clearChats(live)
-                if shell.current.project?.url.path == live.url.path { shell.replace(with: .local(live, UUID().uuidString)) }
+                ChatActions.clearChats(live, projects: projects, shell: shell)
                 reload()
             }
         } message: {
@@ -236,12 +235,8 @@ struct ProjectView: View {
     }
 
     private func deleteChat(_ session: ChatSession) {
-        SessionStore.delete(session.id, project: live.url)
+        ChatActions.delete(session.id, in: live, shell: shell)
         withAnimation { sessions.removeAll { $0.id == session.id } }
-        if case .local(let p, let id) = shell.current, id == session.id, p.url.path == live.url.path {
-            shell.replace(with: .local(live, UUID().uuidString))
-        }
-        Haptics.selection()
     }
 
     private func duplicate() {
@@ -261,34 +256,6 @@ struct ProjectView: View {
         } catch {
             errorText = error.localizedDescription
         }
-    }
-}
-
-/// Project actions that also have to fix up the open chat and the navigation stack.
-@MainActor
-enum ProjectActions {
-    static func delete(_ project: Project, projects: ProjectStore, shell: Shell, router: Router) {
-        let wasCurrent = shell.current.project?.url.path == project.url.path
-        projects.delete(project)
-        if wasCurrent { shell.replace(with: .local(Workspace.general, UUID().uuidString)) }
-        router.popToRoot()
-        DispatchQueue.main.async { router.push(.projects) }
-        Haptics.success()
-    }
-
-    /// Renames the folder, keeps the open chat pointing at it, and reopens the project's screens.
-    static func rename(_ project: Project, to name: String, projects: ProjectStore, shell: Shell, router: Router, reopen: [(Project) -> Route]) throws -> Project {
-        let renamed = try projects.rename(project, to: name)
-        guard renamed.url != project.url else { return renamed }
-        if case .local(let p, let id) = shell.current, p.url.path == project.url.path {
-            shell.replace(with: .local(renamed, id))
-        }
-        router.popToRoot()
-        DispatchQueue.main.async {
-            router.push(.projects)
-            for route in reopen { router.push(route(renamed)) }
-        }
-        return renamed
     }
 }
 
@@ -431,12 +398,12 @@ struct ProjectSettingsView: View {
             ModelPickerView(groups: settings.modelGroups(), selected: live.meta.model, allowDefault: true) { ref in
                 projects.updateMeta(live) { $0.model = ref }
             }
+            .environmentObject(settings)
             .presentationDetents([.medium, .large])
         }
         .confirmationDialog("Удалить все чаты проекта?", isPresented: $confirmClear, titleVisibility: .visible) {
             Button("Удалить чаты", role: .destructive) {
-                projects.clearChats(live)
-                if shell.current.project?.url.path == live.url.path { shell.replace(with: .local(live, UUID().uuidString)) }
+                ChatActions.clearChats(live, projects: projects, shell: shell)
             }
         } message: {
             Text("Файлы проекта останутся.")

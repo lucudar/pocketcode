@@ -168,6 +168,7 @@ struct ActionTile: View {
     let action: () -> Void
     @Environment(\.accent) private var accent
     @Environment(\.onAccent) private var onAccent
+    @Environment(\.ui) private var ui
 
     var body: some View {
         Button {
@@ -184,12 +185,16 @@ struct ActionTile: View {
             .frame(maxWidth: .infinity)
             .padding(.vertical, 14)
             .foregroundStyle(prominent ? onAccent : Color.ink)
-            .background(
-                prominent ? accent : Color.subtleFill,
-                in: RoundedRectangle(cornerRadius: Radius.panel)
-            )
+            .contentShape(Rectangle())
         }
         .buttonStyle(PressableStyle())
+        .glassSurface(
+            RoundedRectangle(cornerRadius: ui.glassActive ? 18 : Radius.panel, style: .continuous),
+            tint: prominent ? accent : nil,
+            interactive: true,
+            fallback: prominent ? accent : Color.subtleFill,
+            stroke: false
+        )
     }
 }
 

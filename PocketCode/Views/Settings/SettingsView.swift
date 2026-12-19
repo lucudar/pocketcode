@@ -242,6 +242,7 @@ struct SettingsView: View {
                 ModelPickerView(groups: settings.modelGroups(), selected: settings.defaultModel, effort: $settings.defaultEffort) { ref in
                     if let ref { settings.defaultModel = ref }
                 }
+                .environmentObject(settings)
                 .presentationDetents([.medium, .large])
             }
     }

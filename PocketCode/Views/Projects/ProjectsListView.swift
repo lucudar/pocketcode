@@ -80,7 +80,7 @@ struct ProjectsListView: View {
         .warmBackground()
         .navigationTitle("Проекты")
         .navigationBarTitleDisplayMode(.large)
-        .toolbarBackground(Color.appBackground, for: .navigationBar)
+        .navBarBackground()
         .searchable(text: $query, prompt: "Поиск проектов")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -137,9 +137,7 @@ struct ProjectsListView: View {
         ) {
             Button("Удалить проект и чаты", role: .destructive) {
                 if let p = projectToDelete {
-                    let wasCurrent = shell.current.project?.url.path == p.url.path
-                    projects.delete(p)
-                    if wasCurrent { shell.replace(with: .local(Workspace.general, UUID().uuidString)) }
+                    ProjectActions.delete(p, projects: projects, shell: shell, router: router, navigate: false)
                 }
                 projectToDelete = nil
             }
@@ -151,10 +149,7 @@ struct ProjectsListView: View {
             Button("Сохранить") {
                 if let p = projectToRename {
                     do {
-                        let renamed = try projects.rename(p, to: renameText)
-                        if case .local(let current, let id) = shell.current, current.url.path == p.url.path {
-                            shell.replace(with: .local(renamed, id))
-                        }
+                        try ProjectActions.rename(p, to: renameText, projects: projects, shell: shell, router: router)
                     } catch {
                         alertMessage = error.localizedDescription
                     }

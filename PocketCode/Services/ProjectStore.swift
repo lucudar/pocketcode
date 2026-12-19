@@ -337,6 +337,28 @@ enum SessionStore {
         save(session, project: project)
     }
 
+    /// Moves a chat to another project, copying the attachments its messages point at.
+    static func move(_ id: String, from source: URL, to target: URL) throws {
+        guard let session = load(source, id: id) else {
+            throw LLMError(message: "Чат не найден")
+        }
+        let fm = FileManager.default
+        for message in session.messages {
+            for part in message.parts {
+                guard case .attachment(let attachment) = part.kind else { continue }
+                let from = AttachmentStore.url(attachment, root: source)
+                let to = AttachmentStore.url(attachment, root: target)
+                guard fm.fileExists(atPath: from.path), !fm.fileExists(atPath: to.path) else { continue }
+                try? fm.createDirectory(at: to.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try? fm.copyItem(at: from, to: to)
+            }
+        }
+        try fm.createDirectory(at: dir(target), withIntermediateDirectories: true)
+        let data = try JSONEncoder().encode(session)
+        try data.write(to: file(target, id), options: .atomic)
+        delete(id, project: source)
+    }
+
     static func lastActivity(in project: URL) -> Date? {
         let urls = (try? FileManager.default.contentsOfDirectory(at: dir(project), includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
         return urls.compactMap { try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate }.max()

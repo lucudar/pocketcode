@@ -73,12 +73,6 @@ final class Shell: ObservableObject {
         return false
     }
 
-    func delete(_ chat: RecentChat, projects: [Project]) {
-        SessionStore.delete(chat.sessionID, project: chat.project.url)
-        recents.removeAll { $0.id == chat.id }
-        if isCurrent(chat) { open(.local(chat.project, UUID().uuidString)) }
-    }
-
     func reloadRecents(projects: [Project]) {
         let all = [Workspace.general] + projects
         Task.detached(priority: .userInitiated) {
@@ -237,19 +231,78 @@ struct CurrentChatView: View {
 
 // MARK: - Sidebar
 
-private struct RecentGroup: Identifiable {
-    let id: String
-    let project: Project
-    var chats: [RecentChat]
+private enum SidebarAlert: Identifiable {
+    case renameChat(RecentChat)
+    case renameProject(Project)
+
+    var id: String {
+        switch self {
+        case .renameChat(let chat): return "chat:" + chat.id
+        case .renameProject(let project): return "project:" + project.url.path
+        }
+    }
 }
 
 struct SidebarView: View {
     @EnvironmentObject private var shell: Shell
     @EnvironmentObject private var router: Router
     @EnvironmentObject private var projects: ProjectStore
+    @EnvironmentObject private var settings: SettingsStore
     @Environment(\.accent) private var accent
     @Environment(\.ui) private var ui
     @State private var query = ""
+    /// Folder names of collapsed projects ("" is the chats without a project), one per line.
+    @AppStorage("pocketcode.sidebar.collapsed") private var collapsedRaw = ""
+    /// Projects showing all their chats instead of the first few.
+    @State private var showAll: Set<String> = []
+    @State private var alert: SidebarAlert?
+    @State private var renameText = ""
+    @State private var projectToDelete: Project?
+    @State private var errorText: String?
+    @State private var showNewProject = false
+
+    private static let previewCount = 5
+
+    private var collapsed: Set<String> {
+        Set(collapsedRaw.split(separator: "\n").map(String.init))
+    }
+
+    private func groupKey(_ project: Project) -> String {
+        project.isGeneral ? "" : project.name
+    }
+
+    private func isCollapsed(_ project: Project) -> Bool {
+        collapsed.contains(groupKey(project))
+    }
+
+    private func toggle(_ project: Project) {
+        var set = collapsed
+        let key = groupKey(project)
+        if set.contains(key) { set.remove(key) } else { set.insert(key) }
+        withAnimation(.snappy(duration: 0.25)) {
+            collapsedRaw = set.sorted().joined(separator: "\n")
+        }
+        Haptics.selection()
+    }
+
+    private var allCollapsed: Bool {
+        !projects.projects.isEmpty && projects.projects.allSatisfy { isCollapsed($0) }
+    }
+
+    private func setAllCollapsed(_ value: Bool) {
+        var set = collapsed
+        for project in projects.projects {
+            if value { set.insert(groupKey(project)) } else { set.remove(groupKey(project)) }
+        }
+        withAnimation(.snappy(duration: 0.25)) {
+            collapsedRaw = set.sorted().joined(separator: "\n")
+        }
+        Haptics.selection()
+    }
+
+    private var searching: Bool {
+        !query.trimmingCharacters(in: .whitespaces).isEmpty
+    }
 
     private var filtered: [RecentChat] {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
@@ -257,20 +310,13 @@ struct SidebarView: View {
         return shell.recents.filter { $0.title.lowercased().contains(q) || $0.project.name.lowercased().contains(q) }
     }
 
-    /// Chats nested under their project, the most recently active project first.
-    private var groups: [RecentGroup] {
-        var result: [RecentGroup] = []
-        var index: [String: Int] = [:]
-        for chat in filtered {
-            let key = chat.project.url.path
-            if let i = index[key] {
-                result[i].chats.append(chat)
-            } else {
-                index[key] = result.count
-                result.append(RecentGroup(id: key, project: chat.project, chats: [chat]))
-            }
-        }
-        return result
+    private var matchedProjects: [Project] {
+        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        return projects.projects.filter { $0.name.lowercased().contains(q) || $0.meta.summary.lowercased().contains(q) }
+    }
+
+    private func chats(in project: Project) -> [RecentChat] {
+        shell.recents.filter { $0.project.url.path == project.url.path }
     }
 
     var body: some View {
@@ -289,7 +335,7 @@ struct SidebarView: View {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass")
                     .foregroundStyle(Color.inkTertiary)
-                TextField("Поиск по чатам", text: $query)
+                TextField("Поиск по чатам и проектам", text: $query)
                     .submitLabel(.search)
                 if !query.isEmpty {
                     Button { query = "" } label: {
@@ -299,57 +345,31 @@ struct SidebarView: View {
                 }
             }
             .font(.subheadline)
-            .padding(.horizontal, 10)
-            .frame(height: 36)
-            .background(Color.subtleFill, in: RoundedRectangle(cornerRadius: Radius.control))
-            .overlay(RoundedRectangle(cornerRadius: Radius.control).stroke(Color.hairline, lineWidth: 1))
+            .padding(.horizontal, 12)
+            .frame(height: 38)
+            .glassSurface(RoundedRectangle(cornerRadius: ui.glassActive ? 19 : Radius.control), fallback: .subtleFill)
             .padding(.horizontal, 14)
 
             VStack(spacing: 0) {
                 SidebarRow(icon: "square.and.pencil", title: "Новый чат") {
                     shell.newChat(in: Workspace.general)
                 }
-                SidebarRow(icon: "folder", title: "Проекты") { navigate(.projects) }
+                SidebarRow(icon: "folder", title: "Все проекты") { navigate(.projects) }
                 SidebarRow(icon: "desktopcomputer", title: "Компьютеры") { navigate(.servers) }
             }
             .padding(.horizontal, 8)
             .padding(.top, 10)
 
-            SectionCaption("Чаты")
-                .padding(.horizontal, 20)
-                .padding(.top, 18)
-                .padding(.bottom, 4)
-
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    if filtered.isEmpty {
-                        Text(query.isEmpty ? "Здесь появятся ваши чаты" : "Ничего не найдено")
-                            .font(.subheadline)
-                            .foregroundStyle(Color.inkTertiary)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
-                    }
-                    if ui.groupSidebar {
-                        ForEach(groups) { group in
-                            ProjectHeaderRow(project: group.project, count: ui.sidebarCounts ? group.chats.count : nil) {
-                                shell.newChat(in: group.project)
-                            }
-                            .contextMenu { projectMenu(group.project) }
-                            VStack(alignment: .leading, spacing: 0) {
-                                ForEach(group.chats) { chat in chatRow(chat, nested: true) }
-                            }
-                            // The 1px indentation guide of nested chats.
-                            .overlay(alignment: .leading) {
-                                Rectangle()
-                                    .fill(Color.ink.opacity(0.2))
-                                    .frame(width: 1)
-                                    .padding(.leading, 21)
-                                    .padding(.vertical, 2)
-                            }
-                            .padding(.bottom, 6)
-                        }
+                    if searching {
+                        searchResults
+                    } else if ui.groupSidebar {
+                        groupedContent
                     } else {
-                        ForEach(filtered) { chat in chatRow(chat, nested: false) }
+                        sectionHeader("Чаты")
+                        if shell.recents.isEmpty { emptyHint("Здесь появятся ваши чаты") }
+                        ForEach(shell.recents) { chat in chatRow(chat, nested: false) }
                     }
                 }
                 .padding(.horizontal, 8)
@@ -373,6 +393,10 @@ struct SidebarView: View {
                     Text("Настройки")
                         .font(.subheadline)
                     Spacer()
+                    Text(settings.resolve(settings.defaultModel)?.ref.short ?? "")
+                        .font(.caption.monospaced())
+                        .foregroundStyle(Color.inkTertiary)
+                        .lineLimit(1)
                 }
                 .foregroundStyle(Color.ink)
                 .padding(.horizontal, 16)
@@ -382,7 +406,237 @@ struct SidebarView: View {
             .buttonStyle(.plain)
         }
         .background(Color.sidebarBackground.ignoresSafeArea())
+        .alert(alertTitle, isPresented: Binding(get: { alert != nil }, set: { if !$0 { alert = nil } })) {
+            TextField("Название", text: $renameText)
+            Button("Сохранить") { applyRename() }
+            Button("Отмена", role: .cancel) { alert = nil }
+        }
+        .confirmationDialog(
+            "Удалить проект «\(projectToDelete?.name ?? "")»?",
+            isPresented: Binding(get: { projectToDelete != nil }, set: { if !$0 { projectToDelete = nil } }),
+            titleVisibility: .visible
+        ) {
+            Button("Удалить проект и чаты", role: .destructive) {
+                if let project = projectToDelete {
+                    ProjectActions.delete(project, projects: projects, shell: shell, router: router, navigate: false)
+                    router.popToRoot()
+                    shell.reloadRecents(projects: projects.projects)
+                }
+                projectToDelete = nil
+            }
+        } message: {
+            Text("Файлы проекта будут удалены с устройства. Это нельзя отменить.")
+        }
+        .alert("Ошибка", isPresented: Binding(get: { errorText != nil }, set: { if !$0 { errorText = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(errorText ?? "")
+        }
+        .sheet(isPresented: $showNewProject) {
+            NewProjectSheet { project in
+                shell.reloadRecents(projects: projects.projects)
+                navigate(.project(project))
+            }
+            .environmentObject(settings)
+            .environmentObject(projects)
+        }
     }
+
+    // MARK: Sections
+
+    @ViewBuilder
+    private var groupedContent: some View {
+        HStack(spacing: 2) {
+            SectionCaption("Проекты")
+            Spacer()
+            if !projects.projects.isEmpty {
+                headerButton(allCollapsed ? "chevron.up.chevron.down" : "chevron.down.chevron.up",
+                             label: allCollapsed ? "Развернуть все" : "Свернуть все") {
+                    setAllCollapsed(!allCollapsed)
+                }
+            }
+            headerButton("plus", label: "Новый проект") { showNewProject = true }
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, 2)
+        .padding(.top, 16)
+        .padding(.bottom, 2)
+
+        if projects.projects.isEmpty {
+            Button { showNewProject = true } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "folder.badge.plus")
+                        .frame(width: 20)
+                    Text("Создать проект")
+                    Spacer()
+                }
+                .font(.subheadline)
+                .foregroundStyle(Color.inkTertiary)
+                .padding(.horizontal, 12)
+                .frame(height: 36)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(SidebarButtonStyle())
+        }
+
+        ForEach(projects.projects) { project in
+            projectGroup(project)
+        }
+
+        let general = chats(in: Workspace.general)
+        HStack(spacing: 2) {
+            Button { toggle(Workspace.general) } label: {
+                HStack(spacing: 6) {
+                    SectionCaption("Чаты")
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 8, weight: .bold))
+                        .foregroundStyle(Color.inkTertiary)
+                        .rotationEffect(.degrees(isCollapsed(Workspace.general) ? 0 : 90))
+                    Spacer()
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            headerButton("square.and.pencil", label: "Новый чат") { shell.newChat(in: Workspace.general) }
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, 2)
+        .padding(.top, 18)
+        .padding(.bottom, 2)
+
+        if !isCollapsed(Workspace.general) {
+            if general.isEmpty { emptyHint("Чаты без проекта появятся здесь") }
+            ForEach(general) { chat in chatRow(chat, nested: false) }
+        }
+    }
+
+    @ViewBuilder
+    private func projectGroup(_ project: Project) -> some View {
+        let all = chats(in: project)
+        let key = groupKey(project)
+        let expanded = !isCollapsed(project)
+        let shown = showAll.contains(key) ? all : Array(all.prefix(Self.previewCount))
+
+        ProjectFolderRow(
+            project: project,
+            expanded: expanded,
+            count: ui.sidebarCounts ? project.sessionCount : nil,
+            running: ChatControllerCache.shared.isBusy(project),
+            onToggle: { toggle(project) },
+            onNewChat: { shell.newChat(in: project) },
+            menu: { projectMenu(project) }
+        )
+        .contextMenu { projectMenu(project) }
+
+        if expanded {
+            VStack(alignment: .leading, spacing: 0) {
+                if all.isEmpty {
+                    Button { shell.newChat(in: project) } label: {
+                        Text("Нет чатов · начать")
+                            .font(.footnote)
+                            .foregroundStyle(Color.inkTertiary)
+                            .padding(.leading, 40)
+                            .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(SidebarButtonStyle())
+                }
+                ForEach(shown) { chat in chatRow(chat, nested: true) }
+                if all.count > Self.previewCount {
+                    moreButton(showAll.contains(key) ? "Свернуть" : "Ещё \(all.count - Self.previewCount)") {
+                        withAnimation(.snappy(duration: 0.25)) {
+                            if showAll.contains(key) { showAll.remove(key) } else { showAll.insert(key) }
+                        }
+                    }
+                }
+                if project.sessionCount > all.count && (showAll.contains(key) || all.count <= Self.previewCount) {
+                    moreButton("Все чаты проекта (\(project.sessionCount))") { navigate(.project(project)) }
+                }
+            }
+            // The 1px indentation guide of nested chats.
+            .overlay(alignment: .leading) {
+                Rectangle()
+                    .fill(Color.ink.opacity(0.16))
+                    .frame(width: 1)
+                    .padding(.leading, 31)
+                    .padding(.vertical, 2)
+            }
+            .padding(.bottom, 4)
+            .transition(.opacity.combined(with: .move(edge: .top)))
+        }
+    }
+
+    @ViewBuilder
+    private var searchResults: some View {
+        let found = matchedProjects
+        if !found.isEmpty {
+            sectionHeader("Проекты")
+            ForEach(found) { project in
+                Button { navigate(.project(project)) } label: {
+                    HStack(spacing: 10) {
+                        ProjectTile(project: project, size: 20)
+                        Text(project.name)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(Color.ink)
+                            .lineLimit(1)
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(Color.inkTertiary)
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(height: 40)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(SidebarButtonStyle())
+                .contextMenu { projectMenu(project) }
+            }
+        }
+        sectionHeader("Чаты")
+        if filtered.isEmpty { emptyHint("Ничего не найдено") }
+        ForEach(filtered) { chat in chatRow(chat, nested: false) }
+    }
+
+    private func sectionHeader(_ title: String) -> some View {
+        SectionCaption(title)
+            .padding(.horizontal, 12)
+            .padding(.top, 18)
+            .padding(.bottom, 6)
+    }
+
+    private func emptyHint(_ text: String) -> some View {
+        Text(text)
+            .font(.footnote)
+            .foregroundStyle(Color.inkTertiary)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+    }
+
+    private func headerButton(_ icon: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Color.inkTertiary)
+                .frame(width: 30, height: 28)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(SidebarButtonStyle())
+        .accessibilityLabel(label)
+    }
+
+    private func moreButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(Color.inkTertiary)
+                .padding(.leading, 44)
+                .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(SidebarButtonStyle())
+    }
+
+    // MARK: Actions
 
     private func navigate(_ route: Route) {
         router.popToRoot()
@@ -390,18 +644,84 @@ struct SidebarView: View {
         shell.setSidebar(false)
     }
 
+    private var alertTitle: String {
+        switch alert {
+        case .renameProject: return "Переименовать проект"
+        default: return "Переименовать чат"
+        }
+    }
+
+    private func applyRename() {
+        defer { alert = nil }
+        switch alert {
+        case .renameChat(let chat):
+            ChatActions.rename(chat.sessionID, in: chat.project, to: renameText, shell: shell)
+        case .renameProject(let project):
+            do {
+                let wasCollapsed = isCollapsed(project)
+                let renamed = try ProjectActions.rename(project, to: renameText, projects: projects, shell: shell, router: router)
+                if renamed.url != project.url {
+                    // Routes on the stack still point at the old folder.
+                    router.popToRoot()
+                    if wasCollapsed { toggle(project); toggle(renamed) }
+                    shell.reloadRecents(projects: projects.projects)
+                }
+            } catch {
+                errorText = error.localizedDescription
+            }
+        case nil:
+            break
+        }
+    }
+
+    private func move(_ chat: RecentChat, to target: Project) {
+        do {
+            try ChatActions.move(chat.sessionID, from: chat.project, to: target, shell: shell)
+            projects.reload()
+            shell.reloadRecents(projects: projects.projects)
+        } catch {
+            errorText = error.localizedDescription
+        }
+    }
+
     private func chatRow(_ chat: RecentChat, nested: Bool) -> some View {
-        RecentRow(chat: chat, selected: shell.isCurrent(chat), nested: nested) {
+        RecentRow(
+            chat: chat,
+            selected: shell.isCurrent(chat),
+            running: ChatControllerCache.shared.isRunning(ChatActions.key(chat.project, chat.sessionID)),
+            nested: nested
+        ) {
             shell.open(.local(chat.project, chat.sessionID))
         }
         .contextMenu {
+            Button {
+                renameText = chat.title
+                alert = .renameChat(chat)
+            } label: {
+                Label("Переименовать", systemImage: "pencil")
+            }
+            Menu {
+                if !chat.project.isGeneral {
+                    Button { move(chat, to: Workspace.general) } label: {
+                        Label("Без проекта", systemImage: "bubble.left")
+                    }
+                }
+                ForEach(projects.projects.filter { $0.url.path != chat.project.url.path }) { project in
+                    Button { move(chat, to: project) } label: {
+                        Label(project.name, systemImage: project.meta.icon ?? "folder")
+                    }
+                }
+            } label: {
+                Label("Переместить в проект", systemImage: "folder.badge.gearshape")
+            }
             if !chat.project.isGeneral {
                 Button { navigate(.project(chat.project)) } label: {
                     Label("Открыть проект", systemImage: "folder")
                 }
             }
+            Divider()
             Button(role: .destructive) {
-                shell.delete(chat, projects: projects.projects)
+                ChatActions.delete(chat.sessionID, in: chat.project, shell: shell)
             } label: {
                 Label("Удалить чат", systemImage: "trash")
             }
@@ -413,12 +733,29 @@ struct SidebarView: View {
         Button { shell.newChat(in: project) } label: { Label("Новый чат", systemImage: "square.and.pencil") }
         if !project.isGeneral {
             Button { navigate(.project(project)) } label: { Label("Открыть проект", systemImage: "folder") }
+            Button { navigate(.files(project, project.url)) } label: { Label("Файлы", systemImage: "doc.text") }
+            Button { navigate(.projectInstructions(project)) } label: { Label("Инструкции агенту", systemImage: "text.badge.star") }
             Button { navigate(.projectSettings(project)) } label: { Label("Настройки проекта", systemImage: "slider.horizontal.3") }
+            Divider()
+            Button {
+                renameText = project.name
+                alert = .renameProject(project)
+            } label: {
+                Label("Переименовать", systemImage: "pencil")
+            }
             Button {
                 projects.togglePin(projects.current(project))
                 shell.reloadRecents(projects: projects.projects)
             } label: {
                 Label(project.meta.pinned ? "Открепить" : "Закрепить", systemImage: project.meta.pinned ? "pin.slash" : "pin")
+            }
+            Button { toggle(project) } label: {
+                Label(isCollapsed(project) ? "Развернуть" : "Свернуть",
+                      systemImage: isCollapsed(project) ? "chevron.down" : "chevron.up")
+            }
+            Divider()
+            Button(role: .destructive) { projectToDelete = project } label: {
+                Label("Удалить проект", systemImage: "trash")
             }
         }
     }
@@ -450,48 +787,85 @@ private struct SidebarRow: View {
     }
 }
 
-/// A project ("agent") row: a 20px colored tile and the name; tapping it starts a chat there.
-private struct ProjectHeaderRow: View {
+/// A project folder in the sidebar: tap folds it, "+" starts a chat there, "…" manages it.
+private struct ProjectFolderRow<MenuContent: View>: View {
     let project: Project
+    let expanded: Bool
     let count: Int?
-    let action: () -> Void
+    var running: Bool = false
+    let onToggle: () -> Void
+    let onNewChat: () -> Void
+    @ViewBuilder let menu: () -> MenuContent
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 10) {
-                ProjectTile(project: project, size: 20)
-                Text(project.isGeneral ? "Без проекта" : project.name)
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(Color.ink)
-                    .lineLimit(1)
-                if project.meta.pinned {
-                    Image(systemName: "pin.fill")
-                        .font(.system(size: 8))
+        HStack(spacing: 0) {
+            Button(action: onToggle) {
+                HStack(spacing: 8) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9, weight: .bold))
                         .foregroundStyle(Color.inkTertiary)
+                        .rotationEffect(.degrees(expanded ? 90 : 0))
+                        .frame(width: 10)
+                    ProjectTile(project: project, size: 22)
+                    Text(project.name)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(Color.ink)
+                        .lineLimit(1)
+                    if project.meta.pinned {
+                        Image(systemName: "pin.fill")
+                            .font(.system(size: 8))
+                            .foregroundStyle(Color.inkTertiary)
+                    }
+                    if running {
+                        BrailleSpinner(size: 11)
+                    }
+                    Spacer(minLength: 4)
+                    if let count, count > 0 {
+                        Text("\(count)")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(Color.inkTertiary)
+                    }
                 }
-                Spacer(minLength: 6)
-                if let count {
-                    Text("\(count)")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(Color.inkTertiary)
-                }
-                Image(systemName: "plus")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(Color.inkTertiary)
+                .padding(.leading, 8)
+                .padding(.trailing, 4)
+                .frame(height: 42)
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 12)
-            .frame(height: 44)
-            .contentShape(Rectangle())
+            .buttonStyle(SidebarButtonStyle())
+            .accessibilityLabel(project.name)
+            .accessibilityHint(expanded ? "Свернуть" : "Развернуть")
+
+            Menu {
+                menu()
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Color.inkTertiary)
+                    .frame(width: 30, height: 42)
+                    .contentShape(Rectangle())
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .accessibilityLabel("Действия с проектом")
+
+            Button(action: onNewChat) {
+                Image(systemName: "plus")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Color.inkSecondary)
+                    .frame(width: 30, height: 42)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(SidebarButtonStyle())
+            .accessibilityLabel("Новый чат в проекте")
         }
-        .buttonStyle(SidebarButtonStyle())
-        .accessibilityHint("Новый чат в проекте")
     }
 }
 
-/// A nested chat row: 31px, selection brightens only the name.
+/// A chat row: selection brightens the name and shows the brand pixel; a running chat spins.
 private struct RecentRow: View {
     let chat: RecentChat
     let selected: Bool
+    var running: Bool = false
     var nested: Bool = true
     let action: () -> Void
     @Environment(\.accent) private var accent
@@ -515,14 +889,20 @@ private struct RecentRow: View {
                     }
                 }
                 Spacer(minLength: 6)
-                if selected {
+                if running {
+                    BrailleSpinner(size: 11)
+                } else if selected {
                     Rectangle()
                         .fill(accent)
                         .frame(width: 5, height: 5)
+                } else {
+                    Text(Fmt.short(chat.updatedAt))
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(Color.inkTertiary)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.leading, nested ? 32 : 12)
+            .padding(.leading, nested ? 44 : 12)
             .padding(.trailing, 12)
             .frame(minHeight: 32)
             .padding(.vertical, nested ? 0 : 3)

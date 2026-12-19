@@ -32,6 +32,10 @@ final class SettingsStore: ObservableObject {
     @Published var serifResponses: Bool { didSet { save() } }
     /// Everything about how the interface looks.
     @Published var ui: InterfacePrefs { didSet { save(); applyInterface() } }
+    /// Starred models, shown first in the model picker.
+    @Published var favoriteModels: [ModelRef] { didSet { save() } }
+    /// Recently picked models, newest first.
+    @Published var recentModels: [ModelRef] { didSet { save() } }
     @Published var githubToken: String { didSet { Keychain.set(githubToken, for: "github.token") } }
 
     private struct Persisted: Codable {
@@ -58,6 +62,8 @@ final class SettingsStore: ObservableObject {
         /// Replaces `serifResponses`: replies are now set in the sans face by default.
         var serifReplies: Bool?
         var ui: InterfacePrefs?
+        var favoriteModels: [ModelRef]?
+        var recentModels: [ModelRef]?
     }
 
     private static let storageKey = "pocketcode.settings.v1"
@@ -102,6 +108,8 @@ final class SettingsStore: ObservableObject {
             if stored.serifReplies == true { prefs.replyFont = .serif }
             ui = prefs
         }
+        favoriteModels = stored.favoriteModels ?? []
+        recentModels = stored.recentModels ?? []
         githubToken = Keychain.get("github.token") ?? ""
         applyRuntimeFlags()
         Appearance.tone = ui.tone
@@ -142,7 +150,9 @@ final class SettingsStore: ObservableObject {
             codeFontSize: codeFontSize,
             serifResponses: nil,
             serifReplies: serifResponses,
-            ui: ui
+            ui: ui,
+            favoriteModels: favoriteModels,
+            recentModels: recentModels
         )
         if let data = try? JSONEncoder().encode(p) {
             UserDefaults.standard.set(data, forKey: Self.storageKey)
@@ -189,6 +199,27 @@ final class SettingsStore: ObservableObject {
         if defaultModel?.providerID == id {
             defaultModel = providers.first.flatMap { p in p.models.first.map { ModelRef(providerID: p.id, modelID: $0) } }
         }
+    }
+
+    // MARK: Favorites & recents
+
+    func isFavorite(_ ref: ModelRef) -> Bool {
+        favoriteModels.contains(ref)
+    }
+
+    func toggleFavorite(_ ref: ModelRef) {
+        if let i = favoriteModels.firstIndex(of: ref) {
+            favoriteModels.remove(at: i)
+        } else {
+            favoriteModels.append(ref)
+        }
+        Haptics.selection()
+    }
+
+    func noteRecent(_ ref: ModelRef) {
+        var list = recentModels.filter { $0 != ref }
+        list.insert(ref, at: 0)
+        recentModels = Array(list.prefix(6))
     }
 
     func modelGroups() -> [ModelGroup] {

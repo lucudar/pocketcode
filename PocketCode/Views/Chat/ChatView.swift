@@ -28,6 +28,8 @@ struct ChatView: View {
     @State private var editing: ChatMessage?
     @State private var rewindTarget: ChatMessage?
     @State private var showTerminal = false
+    @State private var atBottom = true
+    @State private var scrollRequest = 0
 
     private var isEmpty: Bool { controller.messages.isEmpty }
 
@@ -45,6 +47,8 @@ struct ChatView: View {
                             .id(turn.id)
                     }
                     Color.clear.frame(height: 1).id("bottom")
+                        .onAppear { atBottom = true }
+                        .onDisappear { atBottom = false }
                 }
                 .frame(maxWidth: 760)
                 .frame(maxWidth: .infinity)
@@ -72,6 +76,9 @@ struct ChatView: View {
             .onChange(of: controller.messages.last) { _, _ in
                 if controller.isRunning { proxy.scrollTo("bottom", anchor: .bottom) }
             }
+            .onChange(of: scrollRequest) { _, _ in
+                withAnimation(.snappy) { proxy.scrollTo("bottom", anchor: .bottom) }
+            }
             .onChange(of: inputFocused) { _, focused in
                 guard focused else { return }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
@@ -84,7 +91,7 @@ struct ChatView: View {
         }
         .background(Color.appBackground.ignoresSafeArea())
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(Color.appBackground, for: .navigationBar)
+        .navBarBackground()
         .toolbar { toolbarContent }
         .onAppear { controller.onAppear() }
         .onDisappear { controller.onDisappear() }
@@ -99,6 +106,7 @@ struct ChatView: View {
             ) { ref in
                 if let ref { controller.setModel(ref) } else { controller.model = nil }
             }
+            .environmentObject(settings)
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
         }
@@ -255,6 +263,13 @@ struct ChatView: View {
 
     private var bottomBar: some View {
         VStack(spacing: 10) {
+            if !atBottom && !isEmpty && ui.scrollButton {
+                GlassIconButton(icon: "arrow.down", size: 36, label: "Вниз") {
+                    scrollRequest += 1
+                    Haptics.selection()
+                }
+                .transition(.scale.combined(with: .opacity))
+            }
             if let permission = controller.permission {
                 PermissionCard(request: permission) { controller.respondPermission($0) }
                     .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -300,10 +315,14 @@ struct ChatView: View {
         .padding(.horizontal, 12)
         .padding(.bottom, 6)
         .padding(.top, 4)
-        .background(
-            LinearGradient(colors: [Color.appBackground.opacity(0), Color.appBackground], startPoint: .top, endPoint: .center)
-                .ignoresSafeArea()
-        )
+        .background {
+            // Liquid Glass lets the transcript show through; the flat style fades it out instead.
+            if !ui.glass {
+                LinearGradient(colors: [Color.appBackground.opacity(0), Color.appBackground], startPoint: .top, endPoint: .center)
+                    .ignoresSafeArea()
+            }
+        }
+        .animation(.snappy, value: atBottom)
     }
 
     // MARK: Composer pieces
@@ -670,6 +689,7 @@ struct ChatGreeting: View {
 struct SuggestionChips: View {
     let inProject: Bool
     let onPick: (String) -> Void
+    @Environment(\.ui) private var ui
 
     private struct Item: Identifiable {
         let icon: String
@@ -705,8 +725,8 @@ struct SuggestionChips: View {
                             .foregroundStyle(Color.inkSecondary)
                             .padding(.horizontal, 12)
                             .padding(.vertical, 8)
-                            .background(Color.subtleFill, in: RoundedRectangle(cornerRadius: Radius.surface))
-                            .overlay(RoundedRectangle(cornerRadius: Radius.surface).stroke(Color.hairline, lineWidth: 1))
+                            .glassSurface(RoundedRectangle(cornerRadius: ui.chipRadius, style: .continuous),
+                                          interactive: true, fallback: .subtleFill)
                     }
                     .buttonStyle(PressableStyle())
                 }
@@ -769,6 +789,7 @@ struct AgentStatusBar: View {
     let state: AgentActivityAttributes.ContentState
     let note: String?
     @Environment(\.accentInk) private var accentInk
+    @Environment(\.ui) private var ui
 
     var body: some View {
         HStack(spacing: 8) {
@@ -807,7 +828,12 @@ struct AgentStatusBar: View {
                 .fixedSize()
         }
         .padding(.horizontal, 14)
-        .frame(height: 24)
+        .frame(height: ui.glass ? 34 : 24)
+        .background {
+            if ui.glass {
+                Color.clear.glassSurface(Capsule(), fallback: .surface)
+            }
+        }
         .frame(maxWidth: 760)
         .animation(.snappy, value: state.action)
     }
@@ -938,7 +964,14 @@ struct Composer<MenuContent: View, Chips: View, Trailing: View>: View {
                         .font(.system(size: 15, weight: .medium))
                         .foregroundStyle(Color.ink)
                         .frame(width: 32, height: 32)
-                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.strokeControl, lineWidth: 1))
+                        .overlay {
+                            if !ui.glassActive {
+                                RoundedRectangle(cornerRadius: 10).stroke(Color.strokeControl, lineWidth: 1)
+                            }
+                        }
+                        .background {
+                            if ui.glassActive { Circle().fill(Color.subtleFill) }
+                        }
                         .contentShape(Rectangle())
                 }
                 .menuStyle(.button)
@@ -986,16 +1019,19 @@ struct Composer<MenuContent: View, Chips: View, Trailing: View>: View {
             }
         }
         .padding(12)
-        .background {
-            ZStack(alignment: .bottom) {
-                Color.surface
-                if ui.spectrumEdge {
+        .glassSurface(RoundedRectangle(cornerRadius: ui.composerRadius, style: .continuous), stroke: false)
+        .overlay {
+            if ui.spectrumEdge {
+                ZStack(alignment: .bottom) {
+                    Color.clear
                     SpectrumEdge(focused: focused.wrappedValue)
+                        .padding(.horizontal, ui.glassActive ? ui.composerRadius * 0.6 : 0)
                 }
+                .clipShape(RoundedRectangle(cornerRadius: ui.composerRadius, style: .continuous))
+                .allowsHitTesting(false)
             }
-            .clipShape(RoundedRectangle(cornerRadius: Radius.composer))
-            .shadow(color: .black.opacity(0.22), radius: 18, y: 8)
         }
+        .shadow(color: .black.opacity(ui.glassActive ? 0 : 0.22), radius: 18, y: 8)
         .animation(.snappy, value: attachments)
         .animation(.snappy, value: editingLabel)
     }
@@ -1006,6 +1042,7 @@ struct Composer<MenuContent: View, Chips: View, Trailing: View>: View {
 struct ErrorBanner: View {
     let text: String
     let onClose: () -> Void
+    @Environment(\.ui) private var ui
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
@@ -1023,8 +1060,8 @@ struct ErrorBanner: View {
             .buttonStyle(.plain)
         }
         .padding(12)
-        .background(Color.surface, in: RoundedRectangle(cornerRadius: Radius.floating))
-        .overlay(RoundedRectangle(cornerRadius: Radius.floating).stroke(Color.statusDanger.opacity(0.35), lineWidth: 1))
+        .glassSurface(RoundedRectangle(cornerRadius: ui.floatingRadius, style: .continuous), tint: Color.statusDanger.opacity(0.12), stroke: false)
+        .overlay(RoundedRectangle(cornerRadius: ui.floatingRadius, style: .continuous).stroke(Color.statusDanger.opacity(0.35), lineWidth: 1))
         .frame(maxWidth: 760)
     }
 }
@@ -1034,6 +1071,7 @@ struct PermissionCard: View {
     let respond: (String) -> Void
     @Environment(\.accent) private var accent
     @Environment(\.onAccent) private var onAccent
+    @Environment(\.ui) private var ui
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -1069,9 +1107,8 @@ struct PermissionCard: View {
             .buttonBorderShape(.roundedRectangle(radius: Radius.control))
         }
         .padding(14)
-        .background(Color.surface, in: RoundedRectangle(cornerRadius: Radius.floating))
-        .overlay(RoundedRectangle(cornerRadius: Radius.floating).stroke(Color.hairline, lineWidth: 1))
-        .shadow(color: .black.opacity(0.2), radius: 14, y: 6)
+        .glassSurface(RoundedRectangle(cornerRadius: ui.floatingRadius, style: .continuous))
+        .shadow(color: .black.opacity(ui.glassActive ? 0 : 0.2), radius: 14, y: 6)
         .frame(maxWidth: 760)
     }
 }

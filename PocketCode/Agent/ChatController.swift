@@ -458,8 +458,22 @@ final class LocalChatModel: ChatController {
         usageLabel = total > 0 ? "\(Fmt.tokens(session.inputTokens)) ↑ · \(Fmt.tokens(session.outputTokens)) ↓" : nil
     }
 
+    /// Set when the chat (or its project) is deleted or moved: nothing more is written to disk.
+    private var detached = false
+
+    /// Writes the chat to disk now (before it is moved or its project renamed).
+    func saveNow() {
+        persist()
+    }
+
+    /// Stops the run and stops saving, so a deleted chat or project is not written back.
+    func detach() {
+        detached = true
+        stop()
+    }
+
     private func persist(force: Bool = false) {
-        guard force || !messages.isEmpty else { return }
+        guard !detached, force || !messages.isEmpty else { return }
         session.messages = messages
         session.title = title
         session.mode = mode

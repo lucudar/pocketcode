@@ -74,6 +74,23 @@ struct InterfaceSettingsView: View {
             }
 
             Section {
+                Toggle(isOn: $settings.ui.glass) {
+                    Label("Liquid Glass", systemImage: "circle.lefthalf.filled.righthalf.striped.horizontal")
+                }
+            } header: {
+                Text("Стекло")
+            } footer: {
+                Text(glassFooter)
+            }
+
+            Section {
+                AppIconPicker()
+                    .listRowInsets(EdgeInsets(top: 12, leading: 12, bottom: 12, trailing: 12))
+            } header: {
+                Text("Иконка приложения")
+            }
+
+            Section {
                 Picker(selection: $settings.ui.uiScale) {
                     ForEach(TextScale.allCases) { Text($0.title).tag($0) }
                 } label: {
@@ -143,6 +160,9 @@ struct InterfaceSettingsView: View {
                 Toggle(isOn: $settings.ui.statusRow) {
                     Label("Строка «агент работает»", systemImage: "ellipsis.rectangle")
                 }
+                Toggle(isOn: $settings.ui.scrollButton) {
+                    Label("Кнопка «вниз»", systemImage: "arrow.down.circle")
+                }
             } header: {
                 Text("Чат")
             } footer: {
@@ -189,6 +209,7 @@ struct InterfaceSettingsView: View {
             }
         }
         .navigationTitle("Интерфейс")
+        .navBarBackground()
         .navigationBarTitleDisplayMode(.inline)
         .confirmationDialog("Вернуть оформление по умолчанию?", isPresented: $confirmReset, titleVisibility: .visible) {
             Button("Сбросить", role: .destructive) {
@@ -196,6 +217,87 @@ struct InterfaceSettingsView: View {
                 settings.accent = .blue
                 settings.appearance = .system
                 settings.codeFontSize = 13
+            }
+        }
+    }
+}
+
+extension InterfaceSettingsView {
+    private var glassFooter: String {
+        if #available(iOS 26.0, *) {
+            return "Поле ввода, подсказки, баннеры и кнопки — из «жидкого стекла» Apple: оно преломляет то, что под ним, и откликается на касания. Выключите для плоского стиля."
+        }
+        return "Liquid Glass появился в iOS 26. На этой версии iOS вместо него используется матовое стекло."
+    }
+}
+
+/// The app's icon: the main navy one or an alternate.
+private struct AppIconPicker: View {
+    @State private var current: String? = UIApplication.shared.alternateIconName
+    @State private var errorText: String?
+
+    private struct Option: Identifiable {
+        let name: String?
+        let title: String
+        let preview: String
+        var id: String { name ?? "default" }
+    }
+
+    private let options = [
+        Option(name: nil, title: "Синяя", preview: "IconPreviewNavy"),
+        Option(name: "AppIcon-Light", title: "Светлая", preview: "IconPreviewLight"),
+        Option(name: "AppIcon-Black", title: "Чёрная", preview: "IconPreviewBlack"),
+    ]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 14) {
+                ForEach(options) { option in
+                    let selected = current == option.name
+                    Button {
+                        set(option.name)
+                    } label: {
+                        VStack(spacing: 6) {
+                            Image(option.preview)
+                                .resizable()
+                                .scaledToFit()
+                                .frame(width: 64, height: 64)
+                                .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                        .stroke(selected ? Color.ink : Color.clear, lineWidth: 2)
+                                        .padding(-4)
+                                )
+                            Text(option.title)
+                                .font(.caption)
+                                .foregroundStyle(selected ? Color.ink : Color.inkSecondary)
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Иконка \(option.title)")
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+            }
+            if let errorText {
+                Text(errorText)
+                    .font(.caption)
+                    .foregroundStyle(Color.statusDanger)
+            }
+        }
+    }
+
+    private func set(_ name: String?) {
+        guard name != current, UIApplication.shared.supportsAlternateIcons else { return }
+        UIApplication.shared.setAlternateIconName(name) { error in
+            DispatchQueue.main.async {
+                if let error {
+                    errorText = error.localizedDescription
+                } else {
+                    errorText = nil
+                    current = name
+                    Haptics.success()
+                }
             }
         }
     }
@@ -291,12 +393,16 @@ private struct InterfacePreview: View {
             }
             .font(.subheadline)
             .padding(10)
-            .background {
-                ZStack(alignment: .bottom) {
-                    Color.surface
-                    if ui.spectrumEdge { SpectrumEdge(focused: true) }
+            .glassSurface(RoundedRectangle(cornerRadius: ui.composerRadius, style: .continuous), stroke: false)
+            .overlay {
+                if ui.spectrumEdge {
+                    ZStack(alignment: .bottom) {
+                        Color.clear
+                        SpectrumEdge(focused: true)
+                            .padding(.horizontal, ui.glassActive ? ui.composerRadius * 0.6 : 0)
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: ui.composerRadius, style: .continuous))
                 }
-                .clipShape(RoundedRectangle(cornerRadius: Radius.composer))
             }
         }
         .dynamicTypeSize(ui.chatScale.size)

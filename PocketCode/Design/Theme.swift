@@ -373,6 +373,38 @@ enum Fmt {
         return f.localizedString(for: date, relativeTo: Date())
     }
 
+    private static let timeFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "ru_RU")
+        f.dateFormat = "HH:mm"
+        return f
+    }()
+
+    private static let weekdayFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "ru_RU")
+        f.dateFormat = "EE"
+        return f
+    }()
+
+    private static let dayFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "ru_RU")
+        f.dateFormat = "d MMM"
+        return f
+    }()
+
+    /// Compact time for lists: "14:32" today, "пн" this week, "3 мар." before.
+    static func short(_ date: Date) -> String {
+        let calendar = Calendar.current
+        if calendar.isDateInToday(date) { return timeFormatter.string(from: date) }
+        if let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: Date())).day,
+           days < 7 {
+            return weekdayFormatter.string(from: date)
+        }
+        return dayFormatter.string(from: date)
+    }
+
     static func tokens(_ n: Int) -> String {
         if n >= 1_000_000 { return String(format: "%.1fM", Double(n) / 1_000_000) }
         if n >= 1000 { return String(format: "%.1fK", Double(n) / 1000) }

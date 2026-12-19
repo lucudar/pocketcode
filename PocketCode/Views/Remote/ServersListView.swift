@@ -90,7 +90,7 @@ struct ServersListView: View {
         .warmBackground()
         .navigationTitle("Компьютеры")
         .navigationBarTitleDisplayMode(.large)
-        .toolbarBackground(Color.appBackground, for: .navigationBar)
+        .navBarBackground()
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button(action: addServer) {

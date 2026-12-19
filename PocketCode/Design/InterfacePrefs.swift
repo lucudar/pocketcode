@@ -182,6 +182,17 @@ struct InterfacePrefs: Codable, Equatable {
     var sidebarCounts = true
     var haptics = true
     var animations = true
+    /// Liquid Glass surfaces (iOS 26); a frosted material on older systems.
+    var glass = true
+    /// Shows a button to jump to the end of a long chat.
+    var scrollButton = true
+
+    /// Glass is on and the system draws real Liquid Glass.
+    var glassActive: Bool {
+        guard glass else { return false }
+        if #available(iOS 26.0, *) { return true }
+        return false
+    }
 
     init() {}
 
@@ -206,6 +217,8 @@ struct InterfacePrefs: Codable, Equatable {
         sidebarCounts = (try? c.decodeIfPresent(Bool.self, forKey: .sidebarCounts)) ?? d.sidebarCounts
         haptics = (try? c.decodeIfPresent(Bool.self, forKey: .haptics)) ?? d.haptics
         animations = (try? c.decodeIfPresent(Bool.self, forKey: .animations)) ?? d.animations
+        glass = (try? c.decodeIfPresent(Bool.self, forKey: .glass)) ?? d.glass
+        scrollButton = (try? c.decodeIfPresent(Bool.self, forKey: .scrollButton)) ?? d.scrollButton
     }
 }
 

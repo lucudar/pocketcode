@@ -106,7 +106,7 @@ struct ServerView: View {
         .warmBackground()
         .navigationTitle(server.name)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(Color.appBackground, for: .navigationBar)
+        .navBarBackground()
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
