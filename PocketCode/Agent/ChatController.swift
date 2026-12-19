@@ -269,8 +269,9 @@ final class LocalChatModel: ChatController {
         if settings.resolve(model) == nil { model = settings.defaultModel }
     }
 
+    /// Also called when a screen is pushed over the chat (files, settings), so a pending permission
+    /// request stays open; it is rejected when the user opens another chat (see ChatControllerCache).
     override func onDisappear() {
-        if permissionContinuation != nil { respondPermission("reject") }
         persist()
     }
 

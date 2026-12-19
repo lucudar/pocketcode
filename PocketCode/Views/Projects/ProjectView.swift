@@ -138,7 +138,7 @@ struct ProjectView: View {
                 if live.modified != .distantPast {
                     infoRow("Активность", value: Fmt.relative(live.modified))
                 }
-                infoRow("Модель чатов", value: settings.resolve(live.meta.model)?.ref.short ?? "Как в настройках")
+                infoRow("Модель чатов", value: live.meta.model.flatMap { settings.resolve($0)?.ref.short } ?? "Как в настройках")
             }
         }
         .listStyle(.insetGrouped)
@@ -344,7 +344,7 @@ struct ProjectSettingsView: View {
                         Label("Модель новых чатов", systemImage: "cpu")
                             .foregroundStyle(Color.ink)
                         Spacer()
-                        Text(settings.resolve(live.meta.model)?.ref.short ?? "Как в настройках")
+                        Text(live.meta.model.flatMap { settings.resolve($0)?.ref.short } ?? "Как в настройках")
                             .foregroundStyle(Color.inkTertiary)
                             .lineLimit(1)
                     }

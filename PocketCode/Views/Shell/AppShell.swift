@@ -142,7 +142,8 @@ struct AppShell: View {
             shell.showSettings = false
             openSettings()
         }
-        .onChange(of: shell.current) { _, _ in
+        .onChange(of: shell.current) { _, target in
+            ChatControllerCache.shared.didOpen(target.key)
             if shell.keepNavigation {
                 shell.keepNavigation = false
             } else {

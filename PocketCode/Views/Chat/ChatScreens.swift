@@ -47,6 +47,7 @@ final class ChatControllerCache {
     private var items: [String: LocalChatModel] = [:]
 
     func controller(for key: String, make: () -> LocalChatModel) -> LocalChatModel {
+        didOpen(key)
         // Only running chats and the one being opened stay cached.
         items = items.filter { $0.key == key || $0.value.isRunning }
         if let existing = items[key] { return existing }
@@ -58,6 +59,14 @@ final class ChatControllerCache {
     /// Whether an agent is working in this project right now (renaming or deleting it would break the run).
     func isBusy(_ project: Project) -> Bool {
         items.values.contains { $0.isRunning && $0.project.url.standardizedFileURL.path == project.url.standardizedFileURL.path }
+    }
+
+    /// Another chat came on screen: a chat left waiting for permission would hang, since nobody
+    /// is there to answer, so its request is declined.
+    func didOpen(_ key: String) {
+        for (other, item) in items where other != key && item.permission != nil {
+            item.respondPermission("reject")
+        }
     }
 
     func existing(_ key: String) -> LocalChatModel? {

@@ -325,38 +325,7 @@ enum Haptics {
     static func error() { if enabled { UINotificationFeedbackGenerator().notificationOccurred(.error) } }
 }
 
-// MARK: - Glass / material background
-
-struct GlassBackground<S: Shape>: ViewModifier {
-    let shape: S
-    var interactive: Bool = false
-
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        #if compiler(>=6.2)
-        if #available(iOS 26.0, *) {
-            content.glassEffect(interactive ? Glass.regular.interactive() : Glass.regular, in: shape)
-        } else {
-            fallback(content)
-        }
-        #else
-        fallback(content)
-        #endif
-    }
-
-    private func fallback(_ content: Content) -> some View {
-        content
-            .background(Color.surface, in: shape)
-            .overlay(shape.stroke(Color.hairline, lineWidth: 0.5))
-            .shadow(color: .black.opacity(0.18), radius: 14, y: 6)
-    }
-}
-
 extension View {
-    func glass<S: Shape>(in shape: S, interactive: Bool = false) -> some View {
-        modifier(GlassBackground(shape: shape, interactive: interactive))
-    }
-
     func card(cornerRadius: CGFloat = Radius.panel) -> some View {
         background(Color.cardBackground, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
     }

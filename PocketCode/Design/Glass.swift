@@ -18,14 +18,15 @@ private struct GlassSurface<S: Shape>: ViewModifier {
     @ViewBuilder
     func body(content: Content) -> some View {
         if ui.glass {
+            #if compiler(>=6.2)
             if #available(iOS 26.0, *) {
                 content.glassEffect(glass, in: shape)
             } else {
-                content
-                    .background(.ultraThinMaterial, in: shape)
-                    .background(fallback.opacity(0.35), in: shape)
-                    .overlay(shape.stroke(Color.hairline, lineWidth: 1))
+                frosted(content)
             }
+            #else
+            frosted(content)
+            #endif
         } else {
             content
                 .background(fallback, in: shape)
@@ -35,6 +36,14 @@ private struct GlassSurface<S: Shape>: ViewModifier {
         }
     }
 
+    private func frosted(_ content: Content) -> some View {
+        content
+            .background(.ultraThinMaterial, in: shape)
+            .background(fallback.opacity(0.35), in: shape)
+            .overlay(shape.stroke(Color.hairline, lineWidth: 1))
+    }
+
+    #if compiler(>=6.2)
     @available(iOS 26.0, *)
     private var glass: Glass {
         var value = Glass.regular
@@ -42,6 +51,7 @@ private struct GlassSurface<S: Shape>: ViewModifier {
         if interactive { value = value.interactive() }
         return value
     }
+    #endif
 }
 
 extension View {
@@ -83,6 +93,7 @@ struct GlassGroup<Content: View>: View {
     @Environment(\.ui) private var ui
 
     var body: some View {
+        #if compiler(>=6.2)
         if ui.glass {
             if #available(iOS 26.0, *) {
                 GlassEffectContainer(spacing: spacing) { content() }
@@ -92,6 +103,9 @@ struct GlassGroup<Content: View>: View {
         } else {
             content()
         }
+        #else
+        content()
+        #endif
     }
 }
 
