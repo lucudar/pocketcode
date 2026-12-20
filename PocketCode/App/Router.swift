@@ -7,6 +7,7 @@ enum Route: Hashable {
     case project(Project)
     case projectSettings(Project)
     case projectInstructions(Project)
+    case github(Project)
     case files(Project, URL)
     case fileEditor(Project, URL)
     case server(ServerConfig)
@@ -44,6 +45,8 @@ struct RouteView: View {
             ProjectSettingsView(project: project)
         case .projectInstructions(let project):
             ProjectInstructionsView(project: project)
+        case .github(let project):
+            GitHubSyncView(project: project)
         case .files(let project, let dir):
             FileBrowserView(project: project, dir: dir)
         case .fileEditor(let project, let url):

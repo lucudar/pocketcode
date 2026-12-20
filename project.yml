@@ -81,7 +81,9 @@ targets:
         CODE_SIGNING_REQUIRED: NO
         CODE_SIGN_IDENTITY: ""
         DEVELOPMENT_TEAM: ""
-    scheme: {}
+    scheme:
+      testTargets:
+        - PocketCodeTests
 
   PocketCodeWidgets:
     type: app-extension
@@ -111,3 +113,18 @@ targets:
         CODE_SIGNING_REQUIRED: NO
         CODE_SIGN_IDENTITY: ""
         DEVELOPMENT_TEAM: ""
+
+  # Unit tests for the agent, LLM clients and GitHub sync. Run on the simulator in CI (.github/workflows/tests.yml).
+  PocketCodeTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: PocketCodeTests
+    dependencies:
+      - target: PocketCode
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.pocketcode.app.tests
+        GENERATE_INFOPLIST_FILE: YES
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_STRICT_CONCURRENCY: minimal

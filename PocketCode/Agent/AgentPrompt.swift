@@ -84,6 +84,11 @@ enum AgentPrompt {
         }
 
         s += """
+        For work with several steps, keep a task list with `todowrite`: write the plan before you start, keep \
+        one item in progress at a time, and tick items off as you finish them. The user watches that list on \
+        their phone to follow along, so it matters more than narrating progress in text. Don't bother with it \
+        for a quick question or a one-line fix.
+
         For larger tasks you can hand pieces to sub-agents with the `task` tool. Each one starts fresh, sees \
         none of this conversation, works with the same tools and reports back, and several task calls in one \
         reply run at the same time. That makes them good for exploring different parts of a codebase in \

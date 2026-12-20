@@ -31,7 +31,7 @@ struct AnthropicClient: LLMClient {
                         "max_tokens": 16384,
                         "stream": true,
                         "system": [["type": "text", "text": system, "cache_control": ["type": "ephemeral"]]],
-                        "messages": Self.buildMessages(messages),
+                        "messages": Self.withCacheBreakpoint(Self.buildMessages(messages)),
                     ]
                     if Self.usesAdaptiveThinking(model) {
                         // Current Claude models: adaptive thinking, depth set by effort. budget_tokens is rejected there.
@@ -145,6 +145,36 @@ struct AnthropicClient: LLMClient {
         return minor >= 6
     }
 
+    /// Marks the end of the conversation for prompt caching. With the breakpoint on the system prompt this
+    /// caches tools, system and the whole history, so each step of an agent loop only pays full price for
+    /// what was added since the previous step.
+    static func withCacheBreakpoint(_ messages: [[String: Any]]) -> [[String: Any]] {
+        guard var last = messages.last else { return messages }
+        let cache: [String: Any] = ["type": "ephemeral"]
+        if let text = last["content"] as? String {
+            guard !text.isEmpty else { return messages }
+            let block: [String: Any] = ["type": "text", "text": text, "cache_control": cache]
+            last["content"] = [block]
+        } else if var blocks = last["content"] as? [[String: Any]] {
+            // Thinking blocks can't carry cache_control; mark the last block that can.
+            let cacheable: (([String: Any]) -> Bool) = { block in
+                guard let type = block["type"] as? String else { return false }
+                return type != "thinking" && type != "redacted_thinking"
+            }
+            guard let i = blocks.lastIndex(where: cacheable) else {
+                return messages
+            }
+            if blocks[i]["type"] as? String == "text", (blocks[i]["text"] as? String)?.isEmpty ?? true { return messages }
+            blocks[i]["cache_control"] = cache
+            last["content"] = blocks
+        } else {
+            return messages
+        }
+        var out = messages
+        out[out.count - 1] = last
+        return out
+    }
+
     static func buildMessages(_ messages: [LLMMessage]) -> [[String: Any]] {
         var out: [[String: Any]] = []
         var pendingResults: [[String: Any]] = []
@@ -172,7 +202,8 @@ struct AnthropicClient: LLMClient {
                 if !m.text.isEmpty || blocks.isEmpty { blocks.append(["type": "text", "text": m.text.isEmpty ? "(вложение)" : m.text]) }
                 if pendingResults.isEmpty {
                     if m.images.isEmpty {
-                        out.append(["role": "user", "content": m.text])
+                        // Anthropic rejects empty text content.
+                        out.append(["role": "user", "content": m.text.isEmpty ? "(пусто)" : m.text])
                     } else {
                         out.append(["role": "user", "content": blocks])
                     }

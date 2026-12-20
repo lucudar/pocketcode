@@ -150,7 +150,8 @@ final class WorkspaceTools {
 
     func resolve(_ raw: String?) throws -> URL {
         var p = (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        if p.hasPrefix(rootPath) { p = String(p.dropFirst(rootPath.count)) }
+        // An absolute path inside the project is accepted; "/root-other/…" must not be cut to "-other/…".
+        if p == rootPath || p.hasPrefix(rootPath + "/") { p = String(p.dropFirst(rootPath.count)) }
         while p.hasPrefix("/") { p.removeFirst() }
         if p.hasPrefix("./") { p.removeFirst(2) }
         let url = (p.isEmpty || p == ".") ? root : root.appendingPathComponent(p)

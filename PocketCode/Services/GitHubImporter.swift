@@ -80,13 +80,20 @@ struct GitHubImporter {
             branch = info["default_branch"]?.string ?? "main"
         }
         let ref = branch ?? "main"
-        let tree = try await getJSON("https://api.github.com/repos/\(repo.owner)/\(repo.name)/git/trees/\(Self.encodePath(ref))?recursive=1")
+        // Pin the import to one commit, so the files match the record used later for sync.
+        let head = try await getJSON("https://api.github.com/repos/\(repo.owner)/\(repo.name)/branches/\(Self.encodePath(ref))")
+        let commitSHA = head["commit"]?["sha"]?.string
+        let treeRef = head["commit"]?["commit"]?["tree"]?["sha"]?.string ?? Self.encodePath(ref)
+        let tree = try await getJSON("https://api.github.com/repos/\(repo.owner)/\(repo.name)/git/trees/\(treeRef)?recursive=1")
 
+        var entries: [String: GitHubLink.Entry] = [:]
         let files: [String] = (tree["tree"]?.array ?? []).compactMap { entry -> String? in
             guard entry["type"]?.string == "blob", let path = entry["path"]?.string else { return nil }
             let size = entry["size"]?.int ?? 0
             let ext = (path as NSString).pathExtension.lowercased()
-            guard size < 1_500_000, !Self.binaryExtensions.contains(ext) else { return nil }
+            let mode = entry["mode"]?.string ?? "100644"
+            guard size < 1_500_000, !Self.binaryExtensions.contains(ext), mode != "120000" else { return nil }
+            if let sha = entry["sha"]?.string { entries[path] = GitHubLink.Entry(sha: sha, mode: mode) }
             return path
         }
         guard !files.isEmpty else { throw LLMError(message: "В репозитории нет текстовых файлов для импорта.") }
@@ -96,20 +103,23 @@ struct GitHubImporter {
         await progress(0, limited.count)
 
         let owner = repo.owner, name = repo.name
-        let encodedRef = Self.encodePath(ref)
+        let encodedRef = commitSHA ?? Self.encodePath(ref)
         var done = 0
+        var downloaded: Set<String> = []
 
-        try await withThrowingTaskGroup(of: Void.self) { group in
+        try await withThrowingTaskGroup(of: String?.self) { group in
             var next = 0
             let concurrency = 8
 
-            func download(_ path: String) async throws {
-                guard let url = URL(string: "https://raw.githubusercontent.com/\(owner)/\(name)/\(encodedRef)/\(Self.encodePath(path))") else { return }
+            /// Returns the path when the file was written.
+            func download(_ path: String) async throws -> String? {
+                guard let url = URL(string: "https://raw.githubusercontent.com/\(owner)/\(name)/\(encodedRef)/\(Self.encodePath(path))") else { return nil }
                 let (data, response) = try await URLSession.shared.data(for: request(url, raw: true))
-                guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { return }
+                guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { return nil }
                 let file = destination.appendingPathComponent(path)
                 try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try data.write(to: file, options: .atomic)
+                return path
             }
 
             while next < min(concurrency, limited.count) {
@@ -117,7 +127,8 @@ struct GitHubImporter {
                 group.addTask { try await download(path) }
                 next += 1
             }
-            while try await group.next() != nil {
+            while let result = try await group.next() {
+                if let path = result { downloaded.insert(path) }
                 done += 1
                 await progress(done, limited.count)
                 if next < limited.count {
@@ -126,6 +137,18 @@ struct GitHubImporter {
                     next += 1
                 }
             }
+        }
+        // Remember what was imported, so the project can later push to and pull from this branch.
+        if let commitSHA {
+            var synced: [String: GitHubLink.Entry] = [:]
+            for path in downloaded {
+                guard let entry = entries[path],
+                      let data = try? Data(contentsOf: destination.appendingPathComponent(path)),
+                      GitBlob.sha(data) == entry.sha else { continue }
+                synced[path] = entry
+            }
+            let link = GitHubLink(owner: owner, repo: name, branch: ref, commit: commitSHA, files: synced, syncedAt: Date())
+            try? link.save(destination)
         }
         return done
     }

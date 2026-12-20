@@ -29,7 +29,9 @@ struct OpenAIClient: LLMClient {
                     var body: [String: Any] = [
                         "model": model,
                         "stream": true,
-                        "messages": Self.buildMessages(system: system, messages: messages),
+                        "messages": Self.usesPromptCaching(baseURL: baseURL, model: model)
+                            ? Self.withCacheBreakpoints(Self.buildMessages(system: system, messages: messages))
+                            : Self.buildMessages(system: system, messages: messages),
                         "stream_options": ["include_usage": true],
                     ]
                     let isOpenRouter = baseURL.contains("openrouter.ai")
@@ -111,6 +113,32 @@ struct OpenAIClient: LLMClient {
             }
             continuation.onTermination = { _ in task.cancel() }
         }
+    }
+
+    /// OpenRouter passes `cache_control` through to Anthropic models (other providers there cache automatically).
+    static func usesPromptCaching(baseURL: String, model: String) -> Bool {
+        let id = model.lowercased()
+        return baseURL.contains("openrouter.ai") && (id.hasPrefix("anthropic/") || id.contains("claude"))
+    }
+
+    /// Adds cache breakpoints on the system prompt and on the last message, as content parts.
+    static func withCacheBreakpoints(_ messages: [[String: Any]]) -> [[String: Any]] {
+        var out = messages
+        let cache: [String: Any] = ["type": "ephemeral"]
+        func mark(_ index: Int) {
+            guard out.indices.contains(index) else { return }
+            if let text = out[index]["content"] as? String, !text.isEmpty {
+                let part: [String: Any] = ["type": "text", "text": text, "cache_control": cache]
+                out[index]["content"] = [part]
+            } else if var parts = out[index]["content"] as? [[String: Any]],
+                      let i = parts.lastIndex(where: { $0["type"] as? String == "text" }) {
+                parts[i]["cache_control"] = cache
+                out[index]["content"] = parts
+            }
+        }
+        mark(0)
+        if out.count > 1 { mark(out.count - 1) }
+        return out
     }
 
     static func buildMessages(system: String, messages: [LLMMessage]) -> [[String: Any]] {

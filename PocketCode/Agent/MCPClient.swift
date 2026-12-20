@@ -93,11 +93,24 @@ actor MCPClient {
         try? await send(["jsonrpc": "2.0", "method": "notifications/initialized"], expectResponseID: nil)
     }
 
+    /// The server answered 404 to a request carrying a session id: the session expired (MCP spec, Session Management).
+    private struct SessionExpired: Error {}
+
     private func request(_ method: String, params: JSONValue) async throws -> JSONValue {
         let id = nextID
         nextID += 1
         let body: [String: Any] = ["jsonrpc": "2.0", "id": id, "method": method, "params": params.anyValue]
-        guard let response = try await send(body, expectResponseID: id) else {
+        var reply: JSONValue?
+        do {
+            reply = try await send(body, expectResponseID: id)
+        } catch is SessionExpired {
+            // Start a new session once and repeat the request.
+            sessionID = nil
+            initialized = false
+            try await ensureInitialized()
+            reply = try await send(body, expectResponseID: id)
+        }
+        guard let response = reply else {
             throw LLMError(message: "MCP «\(config.name)»: нет ответа на \(method)")
         }
         if let err = response["error"], !err.isNull {
@@ -128,6 +141,9 @@ actor MCPClient {
         let http = response as? HTTPURLResponse
         if let sid = http?.value(forHTTPHeaderField: "Mcp-Session-Id") { sessionID = sid }
         let status = http?.statusCode ?? 0
+        if status == 404, req.value(forHTTPHeaderField: "Mcp-Session-Id") != nil, body["method"] as? String != "initialize" {
+            throw SessionExpired()
+        }
         guard (200..<300).contains(status) else {
             throw LLMError(message: "MCP «\(config.name)»: " + (await HTTP.error(from: bytes, response: response)).message)
         }
@@ -173,7 +189,8 @@ final class MCPHub {
     /// Connects to the enabled servers once per configuration and caches their tools.
     func load(servers: [MCPServerConfig], header: (String) -> String?) async {
         let enabled = servers.filter(\.enabled)
-        let key = enabled.map { "\($0.id)|\($0.url)" }.joined(separator: ",")
+        // The header is part of the key so that editing a server's key reconnects it.
+        let key = enabled.map { "\($0.id)|\($0.url)|\(header($0.id)?.hashValue ?? 0)" }.joined(separator: ",")
         guard key != loadedKey else { return }
         loadedKey = key
         specs = []
@@ -195,7 +212,10 @@ final class MCPHub {
                 for tool in tools {
                     let name = Self.toolName(server: server.slug, tool: tool.name)
                     entries[name] = Entry(client: client, serverName: server.name, toolName: tool.name)
-                    let schema = tool.schema.anyValue as? [String: Any] ?? ["type": "object", "properties": [String: Any]()]
+                    var schema = tool.schema.anyValue as? [String: Any] ?? [:]
+                    // Providers reject tool schemas that aren't objects (some servers omit "type").
+                    if schema["type"] == nil { schema["type"] = "object" }
+                    if schema["properties"] == nil { schema["properties"] = [String: Any]() }
                     specs.append(LLMToolSpec(
                         name: name,
                         description: "[MCP: \(server.name)] " + String(tool.description.prefix(1000)),
@@ -206,6 +226,8 @@ final class MCPHub {
                 problems.append((error as? LLMError)?.message ?? "MCP «\(server.name)»: \(error.localizedDescription)")
             }
         }
+        // A server that couldn't be reached is tried again on the next request instead of staying off for the chat.
+        if !problems.isEmpty { loadedKey = nil }
     }
 
     static func toolName(server: String, tool: String) -> String {
