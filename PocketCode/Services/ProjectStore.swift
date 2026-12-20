@@ -305,6 +305,85 @@ enum SessionStore {
             .sorted { $0.updatedAt > $1.updatedAt }
     }
 
+    // MARK: Summaries
+
+    private static func indexURL(_ project: URL) -> URL {
+        project.appendingPathComponent(".pocketcode/sessions-index.json")
+    }
+
+    /// Light descriptions of every chat in the project, newest first. Full chats can be megabytes
+    /// (tool output, file snapshots for undo), so their summaries are cached next to them and
+    /// a chat is decoded again only after its file changed. Safe to call off the main thread.
+    static func summaries(_ project: URL) -> [SessionSummary] {
+        let fm = FileManager.default
+        let keys: [URLResourceKey] = [.contentModificationDateKey, .fileSizeKey]
+        let urls = ((try? fm.contentsOfDirectory(at: dir(project), includingPropertiesForKeys: keys)) ?? [])
+            .filter { $0.pathExtension == "json" }
+        let indexFile = indexURL(project)
+        var index: [String: SessionSummary] = [:]
+        if let data = try? Data(contentsOf: indexFile),
+           let decoded = try? JSONDecoder().decode([String: SessionSummary].self, from: data) {
+            index = decoded
+        }
+        var result: [SessionSummary] = []
+        var changed = false
+        let decoder = JSONDecoder()
+        for url in urls {
+            let id = url.deletingPathExtension().lastPathComponent
+            let values = try? url.resourceValues(forKeys: Set(keys))
+            let stamp = values?.contentModificationDate?.timeIntervalSinceReferenceDate ?? 0
+            let size = values?.fileSize ?? 0
+            if let cached = index[id], cached.fileStamp == stamp, cached.fileSize == size {
+                result.append(cached)
+                continue
+            }
+            guard let data = try? Data(contentsOf: url) else { continue }
+            var summary: SessionSummary
+            if let session = try? decoder.decode(ChatSession.self, from: data) {
+                summary = SessionSummary(session)
+            } else {
+                // Unreadable chat: still list it, so it can be opened (and repaired) or deleted.
+                summary = SessionSummary(id: id, title: "Чат не читается", preview: "Файл чата повреждён", updatedAt: values?.contentModificationDate ?? Date(),
+                                         model: nil, mode: .build, messageCount: 1, broken: true)
+            }
+            summary.fileStamp = stamp
+            summary.fileSize = size
+            index[id] = summary
+            changed = true
+            result.append(summary)
+        }
+        let present = Set(result.map(\.id))
+        if index.keys.contains(where: { !present.contains($0) }) {
+            index = index.filter { present.contains($0.key) }
+            changed = true
+        }
+        if changed, let data = try? JSONEncoder().encode(index) {
+            try? data.write(to: indexFile, options: .atomic)
+        }
+        return result.sorted { $0.updatedAt > $1.updatedAt }
+    }
+
+    /// Whether a chat file exists on disk (it may still fail to decode).
+    static func exists(_ project: URL, id: String) -> Bool {
+        FileManager.default.fileExists(atPath: file(project, id).path)
+    }
+
+    /// Moves an unreadable chat file aside so a fresh chat with the same id does not overwrite it.
+    /// Returns the name of the kept copy.
+    @discardableResult
+    static func quarantine(_ project: URL, id: String) -> String? {
+        let source = file(project, id)
+        guard FileManager.default.fileExists(atPath: source.path) else { return nil }
+        let stamp = Int(Date().timeIntervalSince1970)
+        let dest = dir(project).appendingPathComponent("\(id).\(stamp).broken")
+        do {
+            try FileManager.default.moveItem(at: source, to: dest)
+            return dest.lastPathComponent
+        } catch {
+            return nil
+        }
+    }
+
     static func load(_ project: URL, id: String) -> ChatSession? {
         guard let data = try? Data(contentsOf: file(project, id)) else { return nil }
         return try? JSONDecoder().decode(ChatSession.self, from: data)
@@ -362,5 +441,38 @@ enum SessionStore {
     static func lastActivity(in project: URL) -> Date? {
         let urls = (try? FileManager.default.contentsOfDirectory(at: dir(project), includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
         return urls.compactMap { try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate }.max()
+    }
+}
+
+/// What lists need to know about a chat, without its messages.
+struct SessionSummary: Codable, Identifiable, Hashable {
+    var id: String
+    var title: String
+    var preview: String
+    var updatedAt: Date
+    var model: ModelRef?
+    var mode: AgentMode
+    var messageCount: Int
+    var broken: Bool = false
+    /// Modification time and size of the chat file this summary was made from.
+    var fileStamp: Double = 0
+    var fileSize: Int = 0
+
+    init(id: String, title: String, preview: String, updatedAt: Date, model: ModelRef?, mode: AgentMode,
+         messageCount: Int, broken: Bool = false) {
+        self.id = id
+        self.title = title
+        self.preview = preview
+        self.updatedAt = updatedAt
+        self.model = model
+        self.mode = mode
+        self.messageCount = messageCount
+        self.broken = broken
+    }
+
+    init(_ session: ChatSession) {
+        self.init(id: session.id, title: session.title, preview: String(session.preview.prefix(240)),
+                  updatedAt: session.updatedAt, model: session.model, mode: session.mode,
+                  messageCount: session.messages.count)
     }
 }

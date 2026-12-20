@@ -104,10 +104,13 @@ enum ProjectActions {
             ChatControllerCache.shared.discard(shell.current.key)
             let renamed = try projects.rename(project, to: trimmed)
             shell.replace(with: .local(renamed, id))
+            shell.reloadRecents(projects: projects.projects)
             finish(renamed, router: router, reopen: reopen)
             return renamed
         }
         let renamed = try projects.rename(project, to: trimmed)
+        // The chat list still points at the old folder; chats opened from it would come up empty.
+        shell.reloadRecents(projects: projects.projects)
         finish(renamed, router: router, reopen: reopen)
         return renamed
     }

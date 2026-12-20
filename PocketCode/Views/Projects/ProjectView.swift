@@ -9,19 +9,20 @@ struct ProjectView: View {
     @EnvironmentObject private var shell: Shell
     @Environment(\.accent) private var accent
 
-    @State private var sessions: [ChatSession] = []
+    @State private var sessions: [SessionSummary] = []
+    @State private var loadingChats = true
     @State private var stats: (files: Int, bytes: Int)?
     @State private var shareItem: ShareItem?
     @State private var errorText: String?
     @State private var query = ""
-    @State private var chatToRename: ChatSession?
+    @State private var chatToRename: SessionSummary?
     @State private var renameText = ""
     @State private var confirmClear = false
     @State private var confirmDelete = false
 
     private var live: Project { projects.current(project) }
 
-    private var filtered: [ChatSession] {
+    private var filtered: [SessionSummary] {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
         guard !q.isEmpty else { return sessions }
         return sessions.filter { $0.title.lowercased().contains(q) || $0.preview.lowercased().contains(q) }
@@ -75,57 +76,33 @@ struct ProjectView: View {
             .listRowBackground(Color.clear)
             .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
 
-            Section {
-                if sessions.isEmpty {
-                    EmptyRow(icon: "bubble.left.and.bubble.right", title: "Чатов пока нет", subtitle: "Начните новый чат с агентом")
-                } else if filtered.isEmpty {
-                    Text("Ничего не найдено").foregroundStyle(Color.inkTertiary)
+            if sessions.isEmpty || !query.trimmingCharacters(in: .whitespaces).isEmpty {
+                Section {
+                    if sessions.isEmpty && loadingChats {
+                        HStack {
+                            Spacer()
+                            ProgressView()
+                            Spacer()
+                        }
+                        .padding(.vertical, 8)
+                    } else if sessions.isEmpty {
+                        EmptyRow(icon: "bubble.left.and.bubble.right", title: "Чатов пока нет", subtitle: "Начните новый чат с агентом")
+                    } else if filtered.isEmpty {
+                        Text("Ничего не найдено").foregroundStyle(Color.inkTertiary)
+                    }
+                    ForEach(filtered) { session in chatRow(session) }
+                } header: {
+                    chatsHeader("Чаты", count: filtered.count)
                 }
-                ForEach(filtered) { session in
-                    Button {
-                        shell.open(.local(live, session.id))
-                    } label: {
-                        SessionRow(title: session.title, preview: session.preview, date: session.updatedAt, badge: session.model?.short, mode: session.mode)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .swipeActions(edge: .trailing) {
-                        Button(role: .destructive) {
-                            deleteChat(session)
-                        } label: {
-                            Label("Удалить", systemImage: "trash")
-                        }
-                        Button {
-                            renameText = session.title
-                            chatToRename = session
-                        } label: {
-                            Label("Переименовать", systemImage: "pencil")
-                        }
-                        .tint(.gray)
-                    }
-                    .contextMenu {
-                        Button {
-                            shell.open(.local(live, session.id))
-                        } label: { Label("Открыть", systemImage: "bubble.left") }
-                        Button {
-                            renameText = session.title
-                            chatToRename = session
-                        } label: { Label("Переименовать", systemImage: "pencil") }
-                        Button(role: .destructive) { deleteChat(session) } label: {
-                            Label("Удалить", systemImage: "trash")
-                        }
-                    }
-                }
-            } header: {
-                HStack {
-                    Text("Чаты")
-                    Spacer()
-                    if sessions.count > 1 {
-                        Text("\(sessions.count)").monospacedDigit()
+            } else {
+                ForEach(Array(DayGroup.split(sessions).enumerated()), id: \.element.title) { index, group in
+                    Section {
+                        ForEach(group.items) { session in chatRow(session) }
+                    } header: {
+                        chatsHeader(group.title, count: index == 0 ? sessions.count : nil)
                     }
                 }
             }
-
             Section("О проекте") {
                 infoRow("Папка", value: live.url.lastPathComponent, mono: true)
                 if let stats {
@@ -206,6 +183,62 @@ struct ProjectView: View {
         }
     }
 
+    private func chatsHeader(_ title: String, count: Int?) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            if let count, count > 1 {
+                Text(Fmt.plural(count, "чат", "чата", "чатов")).monospacedDigit()
+            }
+        }
+    }
+
+    /// The model badge is shown only when a chat uses something other than the usual model.
+    private func badge(for session: SessionSummary) -> String? {
+        guard let model = session.model else { return nil }
+        let usual = live.meta.model ?? settings.defaultModel
+        return model == usual ? nil : model.short
+    }
+
+    private func chatRow(_ session: SessionSummary) -> some View {
+        Button {
+            shell.open(.local(live, session.id))
+        } label: {
+            SessionRow(title: session.title, preview: session.preview, date: session.updatedAt, badge: badge(for: session), mode: session.mode,
+                       running: ChatControllerCache.shared.isRunning(ChatActions.key(live, session.id)),
+                       current: ChatActions.isCurrent(session.id, in: live, shell: shell),
+                       broken: session.broken)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .swipeActions(edge: .trailing) {
+            Button(role: .destructive) {
+                deleteChat(session)
+            } label: {
+                Label("Удалить", systemImage: "trash")
+            }
+            Button {
+                renameText = session.title
+                chatToRename = session
+            } label: {
+                Label("Переименовать", systemImage: "pencil")
+            }
+            .tint(.gray)
+        }
+        .contextMenu {
+            Button {
+                shell.open(.local(live, session.id))
+            } label: { Label("Открыть", systemImage: "bubble.left") }
+            Button {
+                renameText = session.title
+                chatToRename = session
+            } label: { Label("Переименовать", systemImage: "pencil") }
+            Button(role: .destructive) { deleteChat(session) } label: {
+                Label("Удалить", systemImage: "trash")
+            }
+        }
+    }
+
     private var statsLine: String {
         let chats = Fmt.plural(sessions.count, "чат", "чата", "чатов")
         guard let stats else { return chats }
@@ -224,17 +257,25 @@ struct ProjectView: View {
         }
     }
 
+    /// Chats are listed from cached summaries off the main thread: decoding every full chat here
+    /// used to freeze the screen on projects with long histories.
     private func reload() {
         projects.reload()
-        sessions = SessionStore.list(live.url)
         let url = live.url
+        Task.detached(priority: .userInitiated) {
+            let list = SessionStore.summaries(url)
+            await MainActor.run {
+                sessions = list.filter { $0.messageCount > 0 }
+                loadingChats = false
+            }
+        }
         Task.detached(priority: .utility) {
             let result = FileCounter.stats(url)
             await MainActor.run { stats = result }
         }
     }
 
-    private func deleteChat(_ session: ChatSession) {
+    private func deleteChat(_ session: SessionSummary) {
         ChatActions.delete(session.id, in: live, shell: shell)
         withAnimation { sessions.removeAll { $0.id == session.id } }
     }
@@ -615,22 +656,43 @@ struct SessionRow: View {
     let date: Date
     var badge: String?
     var mode: AgentMode?
+    var running: Bool = false
+    /// The chat that is open on the main screen.
+    var current: Bool = false
+    var broken: Bool = false
+    @Environment(\.accent) private var accent
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            HStack(alignment: .firstTextBaseline) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                if broken {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
                 Text(title)
                     .font(.body.weight(.semibold))
+                    .foregroundStyle(Color.ink)
                     .lineLimit(1)
-                Spacer()
-                Text(Fmt.relative(date))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                Spacer(minLength: 8)
+                if running {
+                    BrailleSpinner(size: 11)
+                } else if current {
+                    Text("открыт")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(accent)
+                } else {
+                    Text(Fmt.relative(date))
+                        .font(.caption)
+                        .foregroundStyle(Color.inkTertiary)
+                }
             }
-            Text(preview)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .lineLimit(2)
+            if !preview.isEmpty {
+                Text(preview)
+                    .font(.subheadline)
+                    .foregroundStyle(Color.inkSecondary)
+                    .lineLimit(2)
+            }
             if badge != nil || mode == .plan {
                 HStack(spacing: 6) {
                     if let badge {
@@ -638,8 +700,8 @@ struct SessionRow: View {
                             .font(.caption2.weight(.medium).monospaced())
                             .padding(.horizontal, 7)
                             .padding(.vertical, 3)
-                            .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: Radius.control))
-                            .foregroundStyle(.secondary)
+                            .background(Color.subtleFill, in: RoundedRectangle(cornerRadius: Radius.control))
+                            .foregroundStyle(Color.inkSecondary)
                     }
                     if mode == .plan {
                         Label("Plan", systemImage: "map.fill")
@@ -647,11 +709,38 @@ struct SessionRow: View {
                             .padding(.horizontal, 7)
                             .padding(.vertical, 3)
                             .background(Color.subtleFill, in: RoundedRectangle(cornerRadius: Radius.control))
-                            .foregroundStyle(.primary)
+                            .foregroundStyle(Color.ink)
                     }
                 }
             }
         }
         .padding(.vertical, 4)
+    }
+}
+
+/// Chats grouped by when they were last active: today, yesterday, this week, this month, earlier.
+struct DayGroup {
+    let title: String
+    let items: [SessionSummary]
+
+    static func split(_ items: [SessionSummary], now: Date = Date()) -> [DayGroup] {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: now)
+        func bucket(_ date: Date) -> Int {
+            let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: today).day ?? 0
+            switch days {
+            case ..<1: return 0
+            case 1: return 1
+            case 2..<7: return 2
+            case 7..<30: return 3
+            default: return 4
+            }
+        }
+        let titles = ["Сегодня", "Вчера", "На этой неделе", "В этом месяце", "Ранее"]
+        var buckets = Array(repeating: [SessionSummary](), count: titles.count)
+        for item in items { buckets[bucket(item.updatedAt)].append(item) }
+        return buckets.enumerated().compactMap { index, list in
+            list.isEmpty ? nil : DayGroup(title: titles[index], items: list)
+        }
     }
 }

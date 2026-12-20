@@ -1,0 +1,80 @@
+name: UI screenshots
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  screenshots:
+    name: Simulator screenshots
+    runs-on: macos-15
+    timeout-minutes: 50
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build for the simulator
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project PocketCode.xcodeproj \
+            -scheme PocketCode \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build \
+            -skipPackagePluginValidation \
+            -skipMacroValidation \
+            CODE_SIGNING_ALLOWED=YES \
+            CODE_SIGN_IDENTITY="-" \
+            CODE_SIGN_STYLE=Manual \
+            build | tee sim.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" || true
+          grep -q "BUILD SUCCEEDED" sim.log
+
+      - name: Show compiler errors
+        if: failure()
+        run: grep -E "error:" -A3 sim.log | head -n 200 || true
+
+      - name: Take screenshots
+        run: |
+          DEVICE=$(xcrun simctl list devices available -j | python3 -c "
+          import json, sys
+          d = json.load(sys.stdin)['devices']
+          phones = [x for k, v in d.items() if 'iOS' in k for x in v if x['name'].startswith('iPhone')]
+          pro = [x for x in phones if x['name'].endswith('Pro')]
+          print((pro or phones)[-1]['udid'])")
+          echo "Device: $DEVICE"
+          xcrun simctl boot "$DEVICE"
+          xcrun simctl bootstatus "$DEVICE" -b
+          xcrun simctl status_bar "$DEVICE" override --time 9:41 --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3 || true
+          xcrun simctl install "$DEVICE" build/Build/Products/Debug-iphonesimulator/PocketCode.app
+          mkdir -p shots
+          for mode in dark light; do
+            xcrun simctl ui "$DEVICE" appearance $mode
+            for screen in chat empty sidebar projects project settings; do
+              SIMCTL_CHILD_PC_DEMO=1 SIMCTL_CHILD_PC_SCREEN=$screen \
+                xcrun simctl launch --terminate-running-process "$DEVICE" com.pocketcode.app
+              sleep 7
+              xcrun simctl io "$DEVICE" screenshot "shots/$mode-$screen.png"
+            done
+          done
+          ls -la shots
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: shots
+          if-no-files-found: warn
