@@ -9,19 +9,20 @@ struct ProjectView: View {
     @EnvironmentObject private var shell: Shell
     @Environment(\.accent) private var accent
 
-    @State private var sessions: [ChatSession] = []
+    @State private var sessions: [SessionSummary] = []
+    @State private var loadingChats = true
     @State private var stats: (files: Int, bytes: Int)?
     @State private var shareItem: ShareItem?
     @State private var errorText: String?
     @State private var query = ""
-    @State private var chatToRename: ChatSession?
+    @State private var chatToRename: SessionSummary?
     @State private var renameText = ""
     @State private var confirmClear = false
     @State private var confirmDelete = false
 
     private var live: Project { projects.current(project) }
 
-    private var filtered: [ChatSession] {
+    private var filtered: [SessionSummary] {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
         guard !q.isEmpty else { return sessions }
         return sessions.filter { $0.title.lowercased().contains(q) || $0.preview.lowercased().contains(q) }
@@ -76,7 +77,14 @@ struct ProjectView: View {
             .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
 
             Section {
-                if sessions.isEmpty {
+                if sessions.isEmpty && loadingChats {
+                    HStack {
+                        Spacer()
+                        ProgressView()
+                        Spacer()
+                    }
+                    .padding(.vertical, 8)
+                } else if sessions.isEmpty {
                     EmptyRow(icon: "bubble.left.and.bubble.right", title: "Чатов пока нет", subtitle: "Начните новый чат с агентом")
                 } else if filtered.isEmpty {
                     Text("Ничего не найдено").foregroundStyle(Color.inkTertiary)
@@ -85,7 +93,10 @@ struct ProjectView: View {
                     Button {
                         shell.open(.local(live, session.id))
                     } label: {
-                        SessionRow(title: session.title, preview: session.preview, date: session.updatedAt, badge: session.model?.short, mode: session.mode)
+                        SessionRow(title: session.title, preview: session.preview, date: session.updatedAt, badge: session.model?.short, mode: session.mode,
+                                   running: ChatControllerCache.shared.isRunning(ChatActions.key(live, session.id)),
+                                   current: ChatActions.isCurrent(session.id, in: live, shell: shell),
+                                   broken: session.broken)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -224,17 +235,25 @@ struct ProjectView: View {
         }
     }
 
+    /// Chats are listed from cached summaries off the main thread: decoding every full chat here
+    /// used to freeze the screen on projects with long histories.
     private func reload() {
         projects.reload()
-        sessions = SessionStore.list(live.url)
         let url = live.url
+        Task.detached(priority: .userInitiated) {
+            let list = SessionStore.summaries(url)
+            await MainActor.run {
+                sessions = list.filter { $0.messageCount > 0 }
+                loadingChats = false
+            }
+        }
         Task.detached(priority: .utility) {
             let result = FileCounter.stats(url)
             await MainActor.run { stats = result }
         }
     }
 
-    private func deleteChat(_ session: ChatSession) {
+    private func deleteChat(_ session: SessionSummary) {
         ChatActions.delete(session.id, in: live, shell: shell)
         withAnimation { sessions.removeAll { $0.id == session.id } }
     }
@@ -615,22 +634,43 @@ struct SessionRow: View {
     let date: Date
     var badge: String?
     var mode: AgentMode?
+    var running: Bool = false
+    /// The chat that is open on the main screen.
+    var current: Bool = false
+    var broken: Bool = false
+    @Environment(\.accent) private var accent
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            HStack(alignment: .firstTextBaseline) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                if broken {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
                 Text(title)
                     .font(.body.weight(.semibold))
+                    .foregroundStyle(Color.ink)
                     .lineLimit(1)
-                Spacer()
-                Text(Fmt.relative(date))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                Spacer(minLength: 8)
+                if running {
+                    BrailleSpinner(size: 11)
+                } else if current {
+                    Text("открыт")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(accent)
+                } else {
+                    Text(Fmt.relative(date))
+                        .font(.caption)
+                        .foregroundStyle(Color.inkTertiary)
+                }
             }
-            Text(preview)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .lineLimit(2)
+            if !preview.isEmpty {
+                Text(preview)
+                    .font(.subheadline)
+                    .foregroundStyle(Color.inkSecondary)
+                    .lineLimit(2)
+            }
             if badge != nil || mode == .plan {
                 HStack(spacing: 6) {
                     if let badge {
@@ -638,8 +678,8 @@ struct SessionRow: View {
                             .font(.caption2.weight(.medium).monospaced())
                             .padding(.horizontal, 7)
                             .padding(.vertical, 3)
-                            .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: Radius.control))
-                            .foregroundStyle(.secondary)
+                            .background(Color.subtleFill, in: RoundedRectangle(cornerRadius: Radius.control))
+                            .foregroundStyle(Color.inkSecondary)
                     }
                     if mode == .plan {
                         Label("Plan", systemImage: "map.fill")
@@ -647,7 +687,7 @@ struct SessionRow: View {
                             .padding(.horizontal, 7)
                             .padding(.vertical, 3)
                             .background(Color.subtleFill, in: RoundedRectangle(cornerRadius: Radius.control))
-                            .foregroundStyle(.primary)
+                            .foregroundStyle(Color.ink)
                     }
                 }
             }

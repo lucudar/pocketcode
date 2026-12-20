@@ -9,11 +9,16 @@ struct LocalChatScreen: View {
 
     var body: some View {
         LocalChatHost(key: ChatTarget.local(project, sessionID).key) {
-            LocalChatModel(
-                project: project,
-                session: SessionStore.load(project.url, id: sessionID) ?? newSession(),
-                settings: settings
-            )
+            if let saved = SessionStore.load(project.url, id: sessionID) {
+                return LocalChatModel(project: project, session: saved, settings: settings)
+            }
+            // The file is there but cannot be read: keep a copy instead of overwriting it with an empty chat.
+            let kept = SessionStore.exists(project.url, id: sessionID) ? SessionStore.quarantine(project.url, id: sessionID) : nil
+            let model = LocalChatModel(project: project, session: newSession(), settings: settings)
+            if let kept {
+                model.errorBanner = "Не удалось прочитать этот чат. Файл сохранён как \(kept) в папке .pocketcode/sessions."
+            }
+            return model
         }
     }
 

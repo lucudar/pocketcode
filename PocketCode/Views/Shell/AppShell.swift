@@ -73,24 +73,35 @@ final class Shell: ObservableObject {
         return false
     }
 
+    /// Bumped on every reload, so an older, slower reload cannot overwrite a newer one.
+    private var recentsGeneration = 0
+    @Published private(set) var recentsLoaded = false
+
+    /// Rebuilds the chat list from disk. Uses the cached chat summaries, so it stays fast even
+    /// with hundreds of long chats, and lists every chat (the list used to stop at 100).
     func reloadRecents(projects: [Project]) {
         let all = [Workspace.general] + projects
+        recentsGeneration += 1
+        let generation = recentsGeneration
         Task.detached(priority: .userInitiated) {
             var items: [RecentChat] = []
             for project in all {
-                for session in SessionStore.list(project.url) where !session.messages.isEmpty {
+                for summary in SessionStore.summaries(project.url) where summary.messageCount > 0 {
                     items.append(RecentChat(
-                        id: "\(project.url.path)#\(session.id)",
-                        sessionID: session.id,
-                        title: session.title,
-                        updatedAt: session.updatedAt,
+                        id: "\(project.url.path)#\(summary.id)",
+                        sessionID: summary.id,
+                        title: summary.title,
+                        updatedAt: summary.updatedAt,
                         project: project
                     ))
                 }
             }
             items.sort { $0.updatedAt > $1.updatedAt }
-            let top = Array(items.prefix(100))
-            await MainActor.run { self.recents = top }
+            await MainActor.run {
+                guard generation == self.recentsGeneration else { return }
+                self.recents = items
+                self.recentsLoaded = true
+            }
         }
     }
 }
@@ -137,7 +148,10 @@ struct AppShell: View {
         .background(Color.sidebarBackground.ignoresSafeArea())
         .environmentObject(shell)
         .environmentObject(router)
-        .task { DebugLaunch.run(shell: shell, router: router, projects: projects, settings: settings) }
+        .task {
+            shell.reloadRecents(projects: projects.projects)
+            DebugLaunch.run(shell: shell, router: router, projects: projects, settings: settings)
+        }
         .onChange(of: shell.showSettings) { _, show in
             guard show else { return }
             shell.showSettings = false
@@ -522,9 +536,11 @@ struct SidebarView: View {
         ProjectFolderRow(
             project: project,
             expanded: expanded,
-            count: ui.sidebarCounts ? project.sessionCount : nil,
+            count: ui.sidebarCounts ? all.count : nil,
             running: ChatControllerCache.shared.isBusy(project),
+            active: shell.current.project?.url.path == project.url.path,
             onToggle: { toggle(project) },
+            onOpen: { navigate(.project(project)) },
             onNewChat: { shell.newChat(in: project) },
             menu: { projectMenu(project) }
         )
@@ -550,9 +566,6 @@ struct SidebarView: View {
                             if showAll.contains(key) { showAll.remove(key) } else { showAll.insert(key) }
                         }
                     }
-                }
-                if project.sessionCount > all.count && (showAll.contains(key) || all.count <= Self.previewCount) {
-                    moreButton("Все чаты проекта (\(project.sessionCount))") { navigate(.project(project)) }
                 }
             }
             // The 1px indentation guide of nested chats.
@@ -789,28 +802,38 @@ private struct SidebarRow: View {
     }
 }
 
-/// A project folder in the sidebar: tap folds it, "+" starts a chat there, "…" manages it.
+/// A project folder in the sidebar: the chevron folds it, the name opens the project,
+/// "…" manages it and "+" starts a chat there.
 private struct ProjectFolderRow<MenuContent: View>: View {
     let project: Project
     let expanded: Bool
     let count: Int?
     var running: Bool = false
+    /// The open chat belongs to this project.
+    var active: Bool = false
     let onToggle: () -> Void
+    let onOpen: () -> Void
     let onNewChat: () -> Void
     @ViewBuilder let menu: () -> MenuContent
 
     var body: some View {
         HStack(spacing: 0) {
             Button(action: onToggle) {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(Color.inkTertiary)
+                    .rotationEffect(.degrees(expanded ? 90 : 0))
+                    .frame(width: 28, height: 42)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(SidebarButtonStyle())
+            .accessibilityLabel(expanded ? "Свернуть \(project.name)" : "Развернуть \(project.name)")
+
+            Button(action: onOpen) {
                 HStack(spacing: 8) {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(Color.inkTertiary)
-                        .rotationEffect(.degrees(expanded ? 90 : 0))
-                        .frame(width: 10)
                     ProjectTile(project: project, size: 22)
                     Text(project.name)
-                        .font(.subheadline.weight(.medium))
+                        .font(.subheadline.weight(active ? .semibold : .medium))
                         .foregroundStyle(Color.ink)
                         .lineLimit(1)
                     if project.meta.pinned {
@@ -828,14 +851,13 @@ private struct ProjectFolderRow<MenuContent: View>: View {
                             .foregroundStyle(Color.inkTertiary)
                     }
                 }
-                .padding(.leading, 8)
                 .padding(.trailing, 4)
                 .frame(height: 42)
                 .contentShape(Rectangle())
             }
             .buttonStyle(SidebarButtonStyle())
             .accessibilityLabel(project.name)
-            .accessibilityHint(expanded ? "Свернуть" : "Развернуть")
+            .accessibilityHint("Открыть проект")
 
             Menu {
                 menu()
