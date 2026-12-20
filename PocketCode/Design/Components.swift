@@ -1,21 +1,19 @@
 import SwiftUI
 import UIKit
 
-/// Rounded gradient tile with an SF Symbol — the app's main visual motif.
+/// Squared tile with an SF Symbol: a flat ink wash with a hairline, Hermes-style.
 struct IconTile: View {
     let symbol: String
-    let color: Color
+    var color: Color = .primary
     var size: CGFloat = 36
 
     var body: some View {
         Image(systemName: symbol)
-            .font(.system(size: size * 0.45, weight: .semibold))
-            .foregroundStyle(.white)
+            .font(.system(size: size * 0.42, weight: .medium))
+            .foregroundStyle(Color.ink)
             .frame(width: size, height: size)
-            .background(
-                LinearGradient(colors: [color.opacity(0.85), color], startPoint: .topLeading, endPoint: .bottomTrailing),
-                in: RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
-            )
+            .background(Color.subtleFill, in: RoundedRectangle(cornerRadius: Radius.card))
+            .overlay(RoundedRectangle(cornerRadius: Radius.card).stroke(Color.hairline, lineWidth: 0.5))
     }
 }
 
@@ -25,16 +23,11 @@ struct LetterTile: View {
     var size: CGFloat = 44
 
     var body: some View {
-        let color = Palette.color(for: name)
         Text(String(name.prefix(1)).uppercased())
-            .font(.system(size: size * 0.44, weight: .bold, design: .rounded))
-            .foregroundStyle(.white)
+            .font(Typo.display(size * 0.62))
+            .foregroundStyle(Color(uiColor: Color.hex(0xF2F2F2)))
             .frame(width: size, height: size)
-            .background(
-                LinearGradient(colors: [color.opacity(0.75), color], startPoint: .topLeading, endPoint: .bottomTrailing),
-                in: RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
-            )
-            .shadow(color: color.opacity(0.25), radius: 6, y: 3)
+            .background(Palette.color(for: name), in: RoundedRectangle(cornerRadius: Radius.card))
     }
 }
 
@@ -44,38 +37,65 @@ struct StatusDot: View {
     var body: some View {
         Circle()
             .fill(color)
-            .frame(width: 8, height: 8)
-            .overlay(Circle().stroke(color.opacity(0.3), lineWidth: 4))
+            .frame(width: 7, height: 7)
+            .overlay(Circle().stroke(color.opacity(0.25), lineWidth: 3))
     }
 
     private var color: Color {
         switch online {
-        case .some(true): return .green
-        case .some(false): return .red
-        case .none: return .gray
+        case .some(true): return .statusLive
+        case .some(false): return .statusDanger
+        case .none: return .inkTertiary
         }
     }
 }
 
 struct TypingIndicator: View {
-    @State private var animate = false
-
     var body: some View {
-        HStack(spacing: 5) {
-            ForEach(0..<3, id: \.self) { i in
-                Circle()
-                    .fill(Color.secondary)
-                    .frame(width: 7, height: 7)
-                    .scaleEffect(animate ? 1 : 0.55)
-                    .opacity(animate ? 1 : 0.35)
-                    .animation(
-                        .easeInOut(duration: 0.55).repeatForever(autoreverses: true).delay(Double(i) * 0.18),
-                        value: animate
-                    )
-            }
+        HStack(spacing: 8) {
+            BrailleSpinner()
+            BrandPixel()
         }
         .padding(.vertical, 6)
-        .onAppear { animate = true }
+    }
+}
+
+/// A braille glyph spinner (⠋⠙⠹…), as Hermes draws busy states.
+struct BrailleSpinner: View {
+    var size: CGFloat = 14
+    var color: Color? = nil
+    @Environment(\.accentInk) private var accentInk
+
+    private static let frames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.08)) { context in
+            let index = Int(context.date.timeIntervalSinceReferenceDate / 0.08) % Self.frames.count
+            Text(Self.frames[index])
+                .font(.system(size: size, weight: .regular, design: .monospaced))
+                .foregroundStyle(color ?? accentInk)
+                .frame(width: size, height: size)
+        }
+        .accessibilityLabel("Работает")
+    }
+}
+
+/// The small brand square that marks live work.
+struct BrandPixel: View {
+    var size: CGFloat = 6
+    var pulsing: Bool = true
+    @Environment(\.accent) private var accent
+    @State private var dim = false
+
+    var body: some View {
+        Rectangle()
+            .fill(accent)
+            .frame(width: size, height: size)
+            .opacity(pulsing && dim ? 0.35 : 1)
+            .onAppear {
+                guard pulsing else { return }
+                withAnimation(.easeInOut(duration: 0.7).repeatForever(autoreverses: true)) { dim = true }
+            }
     }
 }
 
@@ -146,6 +166,9 @@ struct ActionTile: View {
     var color: Color
     var prominent: Bool = false
     let action: () -> Void
+    @Environment(\.accent) private var accent
+    @Environment(\.onAccent) private var onAccent
+    @Environment(\.ui) private var ui
 
     var body: some View {
         Button {
@@ -161,13 +184,17 @@ struct ActionTile: View {
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 14)
-            .foregroundStyle(prominent ? Color.white : color)
-            .background(
-                prominent ? AnyShapeStyle(color.gradient) : AnyShapeStyle(color.opacity(0.12)),
-                in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-            )
+            .foregroundStyle(prominent ? onAccent : Color.ink)
+            .contentShape(Rectangle())
         }
         .buttonStyle(PressableStyle())
+        .glassSurface(
+            RoundedRectangle(cornerRadius: ui.glassActive ? 18 : Radius.panel, style: .continuous),
+            tint: prominent ? accent : nil,
+            interactive: true,
+            fallback: prominent ? accent : Color.subtleFill,
+            stroke: false
+        )
     }
 }
 
@@ -177,5 +204,81 @@ struct PressableStyle: ButtonStyle {
             .scaleEffect(configuration.isPressed ? 0.96 : 1)
             .opacity(configuration.isPressed ? 0.85 : 1)
             .animation(.snappy(duration: 0.2), value: configuration.isPressed)
+    }
+}
+
+// MARK: - Navy grouped containers
+
+/// A `Form` whose rows sit on the navy card color, over the stage.
+struct NavyForm<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+
+    init(@ViewBuilder content: @escaping () -> Content) {
+        self.content = content
+    }
+
+    var body: some View {
+        Form {
+            Group { content() }
+                .listRowBackground(Color.cardBackground)
+        }
+        .scrollContentBackground(.hidden)
+        .background(Color.appBackground.ignoresSafeArea())
+    }
+}
+
+/// A `List` whose rows sit on the navy card color, over the stage.
+struct NavyList<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+
+    init(@ViewBuilder content: @escaping () -> Content) {
+        self.content = content
+    }
+
+    var body: some View {
+        List {
+            Group { content() }
+                .listRowBackground(Color.cardBackground)
+        }
+        .scrollContentBackground(.hidden)
+        .background(Color.appBackground.ignoresSafeArea())
+    }
+}
+
+// MARK: - Project tile
+
+/// A project's square tile: its color, and its icon or first letter.
+struct ProjectTile: View {
+    let project: Project
+    var size: CGFloat = 38
+
+    static let icons = [
+        "folder", "chevron.left.forwardslash.chevron.right", "terminal", "globe", "iphone", "server.rack",
+        "gamecontroller", "cpu", "doc.text", "paintbrush", "chart.bar", "book", "hammer", "ladybug",
+        "sparkles", "cube", "cart", "music.note", "photo", "bolt",
+    ]
+
+    static func color(_ project: Project) -> Color {
+        if let i = project.meta.colorIndex, Palette.tiles.indices.contains(i) { return Palette.tiles[i] }
+        return Palette.color(for: project.name)
+    }
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: max(Radius.chip, size * 0.12))
+                .fill(project.isGeneral ? Palette.tiles[0] : Self.color(project))
+            if project.isGeneral {
+                Image(systemName: "bubble.left")
+                    .font(.system(size: size * 0.5, weight: .semibold))
+            } else if let icon = project.meta.icon {
+                Image(systemName: icon)
+                    .font(.system(size: size * 0.46, weight: .medium))
+            } else {
+                Text(String(project.name.prefix(1)).uppercased())
+                    .font(Typo.display(size * 0.62))
+            }
+        }
+        .foregroundStyle(Color(uiColor: Color.hex(0xF2F2F2)))
+        .frame(width: size, height: size)
     }
 }

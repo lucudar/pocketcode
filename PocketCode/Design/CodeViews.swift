@@ -77,7 +77,7 @@ struct DiffView: View {
             }
             .padding(.vertical, 6)
         }
-        .background(Color.codeBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(Color.codeBackground, in: RoundedRectangle(cornerRadius: Radius.surface))
     }
 
     private func symbol(_ k: DiffLine.Kind) -> String {
@@ -98,8 +98,8 @@ struct DiffView: View {
 
     private func background(_ k: DiffLine.Kind) -> Color {
         switch k {
-        case .added: return Color.green.opacity(0.14)
-        case .removed: return Color.red.opacity(0.13)
+        case .added: return Color.statusLive.opacity(0.14)
+        case .removed: return Color.statusDanger.opacity(0.13)
         case .context: return .clear
         }
     }
@@ -122,7 +122,7 @@ struct MonoBox: View {
                 .padding(10)
         }
         .frame(maxHeight: 320)
-        .background(Color.codeBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(Color.codeBackground, in: RoundedRectangle(cornerRadius: Radius.surface))
     }
 }
 

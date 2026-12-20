@@ -3,11 +3,17 @@ import SwiftUI
 /// Common interface for a chat screen. Subclassed by the local agent and the remote opencode client.
 @MainActor
 class ChatController: ObservableObject {
-    @Published var messages: [ChatMessage] = []
-    @Published var isRunning = false
+    @Published var messages: [ChatMessage] = [] {
+        didSet { if isRunning { reportLiveActivity() } }
+    }
+    @Published var isRunning = false {
+        didSet { if oldValue != isRunning { runStateChanged() } }
+    }
     @Published var title: String = "Новый чат"
     @Published var errorBanner: String?
-    @Published var permission: PermissionRequest?
+    @Published var permission: PermissionRequest? {
+        didSet { if isRunning { reportLiveActivity() } }
+    }
     @Published var mode: AgentMode = .build
     @Published var model: ModelRef?
     @Published var modelGroups: [ModelGroup] = []
@@ -16,9 +22,24 @@ class ChatController: ObservableObject {
     @Published var terminal: [TerminalEntry] = []
     @Published var sshHostID: String?
     @Published var contextTokens = 0
-    @Published var isCompacting = false
+    @Published var isCompacting = false {
+        didSet { if isRunning { reportLiveActivity() } }
+    }
     /// Text to put back into the composer (after rewinding to a message).
     @Published var restoredDraft: String?
+    /// Shown while the agent reconnects after a dropped connection.
+    @Published var retryNote: String? {
+        didSet { if isRunning { reportLiveActivity() } }
+    }
+    /// When the current run started (for the live status and the Dynamic Island timer).
+    @Published var runStartedAt: Date?
+    /// System prompt chosen for this chat: nil for the default, "none" for no prompt.
+    @Published var promptID: String?
+
+    /// Identifies this chat's run for the background keep-alive and the Live Activity.
+    let runtimeID = UUID().uuidString
+    /// Set by `stop()` so the end of the run reads as stopped rather than finished.
+    var stopRequested = false
 
     init() {}
 
@@ -34,6 +55,9 @@ class ChatController: ObservableObject {
     var supportsEffort: Bool { false }
     var supportsTerminal: Bool { false }
     var supportsCompaction: Bool { false }
+    /// Whether edited or resent messages keep their earlier versions to switch between.
+    var supportsVersions: Bool { false }
+    var supportsPrompts: Bool { false }
     var contextWindow: Int { 0 }
     /// Folder that relative links in replies resolve against.
     var workspaceRoot: URL? { contextProject?.url }
@@ -55,6 +79,118 @@ class ChatController: ObservableObject {
     func compact() {}
     func setSSHHost(_ id: String?) {}
     func runShell(_ command: String) {}
+    func switchVersion(messageID: String, to index: Int) {}
+    func setPrompt(_ id: String?) { promptID = id }
+    /// Called when the app comes back to the foreground.
+    func appBecameActive() {}
+
+    // MARK: Background, Live Activity, notifications
+
+    private func runStateChanged() {
+        if isRunning {
+            stopRequested = false
+            runStartedAt = Date()
+            BackgroundRunner.shared.begin(runtimeID)
+            AgentNotifier.requestAuthorizationIfNeeded()
+            LiveActivityCenter.shared.start(key: runtimeID, title: title, context: contextLabel, state: liveState())
+        } else {
+            BackgroundRunner.shared.end(runtimeID)
+            let summary = liveState(finished: true)
+            LiveActivityCenter.shared.end(key: runtimeID, state: summary)
+            if summary.phase != .stopped {
+                AgentNotifier.notifyFinished(
+                    title: title,
+                    body: summary.phase == .failed ? summary.action : lastReplySnippet,
+                    failed: summary.phase == .failed
+                )
+            }
+            retryNote = nil
+            runStartedAt = nil
+        }
+    }
+
+    private func reportLiveActivity() {
+        LiveActivityCenter.shared.update(key: runtimeID, state: liveState())
+    }
+
+    private var lastReplySnippet: String {
+        guard let text = messages.last(where: { $0.role == .assistant && !$0.plainText.isEmpty })?.plainText else { return "" }
+        return text.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\n", with: " ")
+    }
+
+    /// Every tool call of the current turn, sub-agent calls included.
+    var currentTurnTools: [ToolCallInfo] {
+        let start = messages.lastIndex { $0.role == .user } ?? -1
+        guard start + 1 < messages.count else { return [] }
+        var out: [ToolCallInfo] = []
+        func collect(_ t: ToolCallInfo) {
+            out.append(t)
+            t.subCalls?.forEach(collect)
+        }
+        for m in messages[(start + 1)...] where m.role == .assistant {
+            m.toolCalls.forEach(collect)
+        }
+        return out
+    }
+
+    /// What the agent is doing, for the status line above the composer and the Live Activity.
+    func liveState(finished: Bool = false) -> AgentActivityAttributes.ContentState {
+        let tools = currentTurnTools
+        let files = Set(tools.flatMap { $0.changes ?? [] }.map(\.path)).count
+        var phase: AgentActivityAttributes.ContentState.Phase = .working
+        var action = "Работает…"
+        var icon = "sparkle"
+
+        if finished {
+            let last = messages.last
+            if stopRequested || last?.error == "Остановлено" {
+                phase = .stopped
+                action = "Остановлено"
+            } else if let error = last?.error, last?.role == .assistant {
+                phase = .failed
+                action = error
+            } else {
+                phase = .done
+                action = tools.isEmpty ? "Ответ готов" : ActionSummary.text(tools)
+            }
+        } else if let permission {
+            phase = .waiting
+            action = permission.title
+        } else if let retryNote {
+            phase = .retrying
+            action = retryNote
+        } else if isCompacting {
+            phase = .compacting
+            action = "Сжимает контекст…"
+        } else if let tool = tools.last(where: { $0.status == .running || $0.status == .pending }) {
+            phase = .working
+            action = ActionSummary.activity(tool)
+            icon = ToolStyle.of(tool.name).icon
+        } else if let last = messages.last, last.role == .assistant, let part = last.parts.last {
+            switch part.kind {
+            case .reasoning:
+                phase = .thinking
+                action = "Думает…"
+            case .text:
+                phase = .writing
+                action = "Пишет ответ…"
+            default:
+                break
+            }
+        } else {
+            phase = .thinking
+            action = "Думает…"
+        }
+        return AgentActivityAttributes.ContentState(
+            phase: phase,
+            action: String(action.prefix(160)),
+            icon: icon,
+            steps: tools.count,
+            files: files,
+            startedAt: runStartedAt ?? Date(),
+            endedAt: finished ? Date() : nil
+        )
+    }
 
     /// Markdown export of the conversation.
     func exportMarkdown() -> String {
@@ -108,6 +244,7 @@ final class LocalChatModel: ChatController {
         effort = session.effort ?? settings.defaultEffort
         sshHostID = session.sshHostID
         contextTokens = session.contextTokens ?? 0
+        promptID = session.promptID
         modelGroups = settings.modelGroups()
         updateUsage()
     }
@@ -119,7 +256,9 @@ final class LocalChatModel: ChatController {
     override var supportsEffort: Bool { true }
     override var supportsTerminal: Bool { true }
     override var supportsCompaction: Bool { true }
-    override var contextWindow: Int { settings.contextWindow }
+    override var supportsVersions: Bool { true }
+    override var supportsPrompts: Bool { true }
+    override var contextWindow: Int { settings.contextWindow(for: settings.resolve(model)?.modelID) }
 
     override var modelLabel: String {
         settings.resolve(model)?.modelID.split(separator: "/").last.map(String.init) ?? "Выберите модель"
@@ -130,8 +269,9 @@ final class LocalChatModel: ChatController {
         if settings.resolve(model) == nil { model = settings.defaultModel }
     }
 
+    /// Also called when a screen is pushed over the chat (files, settings), so a pending permission
+    /// request stays open; it is rejected when the user opens another chat (see ChatControllerCache).
     override func onDisappear() {
-        if permissionContinuation != nil { respondPermission("reject") }
         persist()
     }
 
@@ -230,6 +370,11 @@ final class LocalChatModel: ChatController {
         persist()
     }
 
+    override func setPrompt(_ id: String?) {
+        promptID = id
+        persist()
+    }
+
     override func setSSHHost(_ id: String?) {
         guard id != sshHostID else { return }
         sshHostID = id
@@ -259,6 +404,7 @@ final class LocalChatModel: ChatController {
     }
 
     override func stop() {
+        if isRunning { stopRequested = true }
         task?.cancel()
         if permissionContinuation != nil { respondPermission("reject") }
     }
@@ -313,8 +459,22 @@ final class LocalChatModel: ChatController {
         usageLabel = total > 0 ? "\(Fmt.tokens(session.inputTokens)) ↑ · \(Fmt.tokens(session.outputTokens)) ↓" : nil
     }
 
+    /// Set when the chat (or its project) is deleted or moved: nothing more is written to disk.
+    private var detached = false
+
+    /// Writes the chat to disk now (before it is moved or its project renamed).
+    func saveNow() {
+        persist()
+    }
+
+    /// Stops the run and stops saving, so a deleted chat or project is not written back.
+    func detach() {
+        detached = true
+        stop()
+    }
+
     private func persist(force: Bool = false) {
-        guard force || !messages.isEmpty else { return }
+        guard !detached, force || !messages.isEmpty else { return }
         session.messages = messages
         session.title = title
         session.mode = mode
@@ -322,6 +482,7 @@ final class LocalChatModel: ChatController {
         session.effort = effort
         session.sshHostID = sshHostID
         session.contextTokens = contextTokens
+        session.promptID = promptID
         session.updatedAt = Date()
         SessionStore.save(session, project: project.url)
     }
@@ -388,11 +549,7 @@ final class LocalChatModel: ChatController {
     override func retry(from messageID: String) {
         guard !isRunning, let i = messages.firstIndex(where: { $0.id == messageID }),
               let u = userIndex(atOrBefore: i) else { return }
-        revertChanges(in: (u + 1)..<messages.count)
-        messages.removeSubrange((u + 1)...)
-        errorBanner = nil
-        persist()
-        startAgent()
+        replaceTail(from: u, with: messages[u].parts)
     }
 
     override func edit(messageID: String, text: String) {
@@ -402,13 +559,91 @@ final class LocalChatModel: ChatController {
             if case .attachment = $0.kind { return true }
             return false
         }
-        revertChanges(in: u..<messages.count)
-        messages.removeSubrange(u...)
-        messages.append(ChatMessage(role: .user, parts: attachments + [ChatPart(kind: .text(trimmed))]))
         if u == 0 { title = Self.makeTitle(trimmed) }
+        replaceTail(from: u, with: attachments + [ChatPart(kind: .text(trimmed))])
+    }
+
+    /// Starts a new version of the conversation from the user message at `u`.
+    /// The current tail is undone and kept as an earlier version the user can switch back to.
+    private func replaceTail(from u: Int, with parts: [ChatPart]) {
+        revertChanges(in: u..<messages.count)
+        let old = messages[u]
+        var versions = old.branches ?? []
+        let hasReply = messages[(u + 1)...].contains { !$0.parts.isEmpty }
+        if hasReply || old.plainText != ChatMessage(role: .user, parts: parts).plainText {
+            var archived = Array(messages[u...])
+            archived[0].branches = nil
+            archived[0].branchPosition = nil
+            versions.insert(archived, at: min(old.versionIndex, versions.count))
+        }
+        var fresh = ChatMessage(role: .user, parts: parts.map { ChatPart(kind: $0.kind) })
+        if !versions.isEmpty {
+            fresh.branches = versions
+            fresh.branchPosition = versions.count
+        }
+        messages.removeSubrange(u...)
+        messages.append(fresh)
         errorBanner = nil
         persist()
         startAgent()
+    }
+
+    override func switchVersion(messageID: String, to index: Int) {
+        guard !isRunning, let u = messages.firstIndex(where: { $0.id == messageID }) else { return }
+        let current = messages[u]
+        guard let branches = current.branches, !branches.isEmpty,
+              index >= 0, index <= branches.count, index != current.versionIndex else { return }
+        revertChanges(in: u..<messages.count)
+        var live = Array(messages[u...])
+        live[0].branches = nil
+        live[0].branchPosition = nil
+        var all = branches
+        all.insert(live, at: current.versionIndex)
+        var target = all.remove(at: index)
+        reapplyChanges(in: &target)
+        target[0].branches = all
+        target[0].branchPosition = index
+        messages.removeSubrange(u...)
+        messages.append(contentsOf: target)
+        errorBanner = nil
+        persist()
+        Haptics.tap()
+    }
+
+    /// Redoes the file changes of a version being switched back to, oldest first.
+    private func reapplyChanges(in tail: inout [ChatMessage]) {
+        let tools = WorkspaceTools(root: project.url)
+        var failures: [String] = []
+
+        func redo(_ info: inout ToolCallInfo) {
+            if var changes = info.changes {
+                for i in changes.indices where changes[i].reverted == true {
+                    do {
+                        try tools.reapply(changes[i])
+                        changes[i].reverted = nil
+                    } catch {
+                        failures.append(changes[i].path)
+                    }
+                }
+                info.changes = changes
+            }
+            if var subs = info.subCalls {
+                for i in subs.indices { redo(&subs[i]) }
+                info.subCalls = subs
+            }
+        }
+
+        for m in tail.indices {
+            for p in tail[m].parts.indices {
+                if case .tool(var info) = tail[m].parts[p].kind {
+                    redo(&info)
+                    tail[m].parts[p].kind = .tool(info)
+                }
+            }
+        }
+        if !failures.isEmpty {
+            errorBanner = "Не удалось вернуть: " + failures.prefix(3).joined(separator: ", ")
+        }
     }
 
     override func rewind(to messageID: String) {
@@ -476,7 +711,8 @@ final class LocalChatModel: ChatController {
         }
         let callID = "shell-" + UUID().uuidString
         let input = JSONValue.object(["command": .string(cmd)]).compactString
-        let info = ToolCallInfo(callID: callID, name: "bash", input: input, output: nil, status: .running, title: nil, errorText: nil)
+        var info = ToolCallInfo(callID: callID, name: "bash", input: input, output: nil, status: .running, title: nil, errorText: nil)
+        info.startedAt = Date()
         if messages.isEmpty { title = Self.makeTitle(cmd) }
         messages.append(ChatMessage(role: .user, parts: [ChatPart(id: callID, kind: .tool(info))]))
         let index = messages.count - 1
@@ -487,6 +723,7 @@ final class LocalChatModel: ChatController {
             self.messages[index].updateTool(callID) {
                 $0.status = result.isError ? .error : .completed
                 $0.output = result.output
+                $0.endedAt = Date()
                 if result.isError { $0.errorText = result.output }
             }
             self.isRunning = false
@@ -497,7 +734,7 @@ final class LocalChatModel: ChatController {
     // MARK: Context
 
     private var needsCompaction: Bool {
-        settings.autoCompact && contextTokens > Int(Double(settings.contextWindow) * 0.8)
+        settings.autoCompact && contextWindow > 0 && contextTokens > Int(Double(contextWindow) * 0.8)
     }
 
     override func compact() {
@@ -512,8 +749,20 @@ final class LocalChatModel: ChatController {
         }
     }
 
+    /// Summarizes the conversation so it fits the context window again.
+    /// When the latest user turn is small, it is kept word for word and only what came before
+    /// is summarized; otherwise everything is.
     private func performCompaction(client: LLMClient) async -> Bool {
-        let history = llmHistory(messages, includeThinking: false)
+        let lastSummary = messages.lastIndex { $0.compactionSummary != nil } ?? -1
+        let lastUser = messages.lastIndex { $0.role == .user && $0.toolCalls.isEmpty }
+        var cut = messages.count
+        if let u = lastUser, u > lastSummary + 1 {
+            let tail = Self.estimateTokens(llmHistory(Array(messages[u...]), includeThinking: false))
+            if contextWindow > 0 && tail < Int(Double(contextWindow) * 0.35) { cut = u }
+        }
+
+        // Long tool outputs are trimmed so the summarization request itself fits.
+        let history = llmHistory(Array(messages[..<cut]), includeThinking: false, outputLimit: 2_000)
         guard !history.isEmpty else { return false }
         isCompacting = true
         defer { isCompacting = false }
@@ -521,9 +770,11 @@ final class LocalChatModel: ChatController {
         request.append(LLMMessage(role: .user, text: AgentPrompt.compactionRequest))
         do {
             let summary = try await client.complete(system: AgentPrompt.compactionSystem, messages: request)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
             guard !summary.isEmpty, !Task.isCancelled else { return false }
-            messages.append(ChatMessage(role: .assistant, parts: [ChatPart(kind: .compaction(summary))]))
-            contextTokens = summary.count / 4
+            let marker = ChatMessage(role: .assistant, parts: [ChatPart(kind: .compaction(summary))])
+            messages.insert(marker, at: cut)
+            contextTokens = Self.estimateTokens(llmHistory(messages, includeThinking: false)) + 2_000
             persist()
             return true
         } catch {
@@ -542,6 +793,35 @@ final class LocalChatModel: ChatController {
             chars += m.images.count * 6_000
         }
         return chars / 4
+    }
+
+    /// Dropped connections and overloaded servers are worth another try; bad keys and requests are not.
+    private static func isTransient(_ error: Error) -> Bool {
+        if let url = error as? URLError {
+            switch url.code {
+            case .networkConnectionLost, .notConnectedToInternet, .timedOut, .cannotConnectToHost,
+                 .cannotFindHost, .dnsLookupFailed, .secureConnectionFailed, .dataNotAllowed,
+                 .internationalRoamingOff, .callIsActive, .backgroundSessionWasDisconnected,
+                 .cannotLoadFromNetwork, .resourceUnavailable, .badServerResponse, .zeroByteResource:
+                return true
+            default:
+                return false
+            }
+        }
+        let ns = error as NSError
+        if ns.domain == NSURLErrorDomain { return true }
+        if ns.domain == NSPOSIXErrorDomain { return true }
+        let text = ((error as? LLMError)?.message ?? error.localizedDescription).lowercased()
+        let markers = ["(429)", "http 500", "http 502", "http 503", "http 504", "http 520", "http 522", "http 524", "http 529",
+                       "overloaded", "rate limit", "temporarily", "try again", "connection", "соединени", "stream ended", "timed out"]
+        return markers.contains { text.contains($0) }
+    }
+
+    private static func isContextOverflow(_ error: Error) -> Bool {
+        let text = ((error as? LLMError)?.message ?? error.localizedDescription).lowercased()
+        let markers = ["context length", "context_length", "maximum context", "context window", "prompt is too long",
+                       "too many tokens", "input is too long", "reduce the length", "exceeds the maximum", "token limit"]
+        return markers.contains { text.contains($0) }
     }
 
     // MARK: Agent loop
@@ -575,7 +855,7 @@ final class LocalChatModel: ChatController {
             tools: WorkspaceTools(root: project.url),
             specs: base + [Self.taskSpec],
             subSpecs: base,
-            system: AgentPrompt.system(project: project, mode: mode, custom: settings.customInstructions,
+            system: AgentPrompt.system(project: project, mode: mode, custom: settings.prompt(forChat: promptID)?.text ?? "",
                                        shell: host, mcpServers: mcpNames, mcpProblems: mcp.problems),
             subSystem: AgentPrompt.subagent(project: project, mode: mode, shell: host),
             options: LLMOptions(effort: effort)
@@ -586,10 +866,14 @@ final class LocalChatModel: ChatController {
         guard let resolved = settings.resolve(model) else { return }
         isRunning = true
         defer {
+            retryNote = nil
             isRunning = false
             persist()
         }
         let ctx = await makeContext(resolved)
+        var failures = 0
+        var compactedForOverflow = false
+        let maxRetries = 5
 
         while !Task.isCancelled {
             if needsCompaction {
@@ -602,12 +886,47 @@ final class LocalChatModel: ChatController {
             case .failed:
                 return
             case .continue:
+                failures = 0
+                retryNote = nil
                 continue
+            case .overflow(let message):
+                if !compactedForOverflow, await performCompaction(client: ctx.client) {
+                    compactedForOverflow = true
+                    continue
+                }
+                showFailure(message)
+                return
+            case .transient(let message):
+                failures += 1
+                guard failures <= maxRetries else {
+                    showFailure(message)
+                    return
+                }
+                let delay = min(30, 2 << (failures - 1))
+                for left in stride(from: delay, to: 0, by: -1) {
+                    if Task.isCancelled { return }
+                    retryNote = "Нет связи — повтор через \(left) с (\(failures)/\(maxRetries))"
+                    try? await Task.sleep(nanoseconds: 1_000_000_000)
+                }
+                retryNote = "Переподключение… (\(failures)/\(maxRetries))"
             }
         }
     }
 
-    private enum StepOutcome { case finished, failed, `continue` }
+    private func showFailure(_ message: String) {
+        var m = ChatMessage(role: .assistant, model: settings.resolve(model)?.modelID)
+        m.error = message
+        messages.append(m)
+        Haptics.error()
+    }
+
+    private enum StepOutcome {
+        case finished, failed, `continue`
+        /// The step failed for a reason worth retrying; its partial reply was dropped.
+        case transient(String)
+        /// The request didn't fit the model's context window.
+        case overflow(String)
+    }
 
     private func runStep(_ ctx: Context) async -> StepOutcome {
         let history = llmHistory(messages, includeThinking: true)
@@ -668,8 +987,15 @@ final class LocalChatModel: ChatController {
             }
             apply(parser.flush())
         } catch {
-            if !Task.isCancelled && !(error is CancellationError) {
-                current.error = (error as? LLMError)?.message ?? error.localizedDescription
+            let cancelled = Task.isCancelled || error is CancellationError
+            let message = (error as? LLMError)?.message ?? error.localizedDescription
+            if !cancelled && (Self.isTransient(error) || Self.isContextOverflow(error)) {
+                // Drop the half-written reply; the step is retried from the same history.
+                if index < messages.count, messages[index].id == current.id { messages.remove(at: index) }
+                return Self.isContextOverflow(error) ? .overflow(message) : .transient(message)
+            }
+            if !cancelled {
+                current.error = message
                 Haptics.error()
             }
             current.cancelPendingTools()
@@ -703,7 +1029,10 @@ final class LocalChatModel: ChatController {
         let subagentCalls = calls.filter { $0.name == "task" }
         for call in calls where call.name != "task" {
             if Task.isCancelled { break }
-            messages[index].updateTool(call.id) { $0.status = .running }
+            messages[index].updateTool(call.id) {
+                $0.status = .running
+                $0.startedAt = Date()
+            }
             let result = await execute(call, ctx: ctx, allowed: ctx.allowed)
             finish(call.id, in: index, with: result)
         }
@@ -725,6 +1054,7 @@ final class LocalChatModel: ChatController {
             info.status = result.isError ? .error : .completed
             info.output = result.output
             info.title = result.title
+            info.endedAt = Date()
             if !result.changes.isEmpty { info.changes = result.changes }
             if result.isError { info.errorText = result.output }
         }
@@ -766,7 +1096,11 @@ final class LocalChatModel: ChatController {
     private func runSubagent(_ call: LLMToolCall, index: Int, ctx: Context) async {
         let args = JSONValue.parse(call.arguments) ?? .object([:])
         let prompt = args["prompt"]?.string ?? ""
-        messages[index].updateTool(call.id) { $0.status = .running; $0.subCalls = [] }
+        messages[index].updateTool(call.id) {
+            $0.status = .running
+            $0.startedAt = Date()
+            $0.subCalls = []
+        }
         guard !prompt.isEmpty else {
             finish(call.id, in: index, with: ToolResult(output: "Error: пустое задание", isError: true, title: nil))
             return
@@ -775,8 +1109,9 @@ final class LocalChatModel: ChatController {
         var history = [LLMMessage(role: .user, text: prompt)]
         var changes: [FileChange] = []
         var report = ""
-        do {
-            while !Task.isCancelled {
+        var failures = 0
+        while !Task.isCancelled {
+            do {
                 var text = ""
                 var reasoning = ""
                 var signature = ""
@@ -813,7 +1148,8 @@ final class LocalChatModel: ChatController {
                 }
                 for c in calls {
                     if Task.isCancelled { break }
-                    let info = ToolCallInfo(callID: c.id, name: c.name, input: c.arguments, output: nil, status: .running, title: nil, errorText: nil)
+                    var info = ToolCallInfo(callID: c.id, name: c.name, input: c.arguments, output: nil, status: .running, title: nil, errorText: nil)
+                    info.startedAt = Date()
                     messages[index].updateTool(call.id) { $0.subCalls = ($0.subCalls ?? []) + [info] }
                     let result = await execute(c, ctx: ctx, allowed: ctx.subAllowed)
                     changes += result.changes
@@ -822,21 +1158,30 @@ final class LocalChatModel: ChatController {
                         subs[i].status = result.isError ? .error : .completed
                         subs[i].output = String(result.output.prefix(4000))
                         subs[i].title = result.title
+                        subs[i].endedAt = Date()
                         if !result.changes.isEmpty { subs[i].changes = result.changes }
                         parent.subCalls = subs
                     }
                     history.append(LLMMessage(role: .tool, text: result.output, toolCallID: c.id, isError: result.isError))
                 }
+                failures = 0
+            } catch {
+                if Task.isCancelled { return }
+                failures += 1
+                if Self.isTransient(error) && failures <= 4 {
+                    try? await Task.sleep(nanoseconds: UInt64(2 << (failures - 1)) * 1_000_000_000)
+                    continue
+                }
+                let message = (error as? LLMError)?.message ?? error.localizedDescription
+                finish(call.id, in: index, with: ToolResult(output: "Error: \(message)", isError: true, title: nil))
+                return
             }
-        } catch {
-            let message = (error as? LLMError)?.message ?? error.localizedDescription
-            finish(call.id, in: index, with: ToolResult(output: "Error: \(message)", isError: true, title: nil))
-            return
         }
         if Task.isCancelled { return }
         // Changes live on the sub-calls; the parent only reports.
         messages[index].updateTool(call.id) { info in
             info.status = .completed
+            info.endedAt = Date()
             info.output = report.isEmpty ? "(агент не вернул отчёт)" : report
         }
         if !changes.isEmpty { Haptics.soft() }
@@ -872,9 +1217,21 @@ final class LocalChatModel: ChatController {
     // MARK: History for the model
 
     /// Converts the UI transcript into provider-agnostic LLM messages, starting from the last summary.
-    private func llmHistory(_ messages: [ChatMessage], includeThinking: Bool) -> [LLMMessage] {
+    /// Tool outputs older than the last two user turns are trimmed to `staleLimit` characters, and
+    /// every output to `outputLimit` when given, so long sessions don't fill the context with stale logs.
+    private func llmHistory(_ messages: [ChatMessage], includeThinking: Bool, outputLimit: Int? = nil) -> [LLMMessage] {
         var out: [LLMMessage] = []
         var start = 0
+        let staleLimit = 3_000
+        let userIndices = messages.indices.filter { messages[$0].role == .user && messages[$0].toolCalls.isEmpty }
+        let freshFrom = userIndices.count >= 2 ? userIndices[userIndices.count - 2] : 0
+        func trimmed(_ text: String, at index: Int) -> String {
+            let limit = outputLimit ?? (index < freshFrom ? staleLimit : Int.max)
+            guard text.count > limit else { return text }
+            let head = text.prefix(limit * 2 / 3)
+            let tail = text.suffix(limit / 3)
+            return "\(head)\n… [вывод сокращён: \(text.count - head.count - tail.count) символов] …\n\(tail)"
+        }
         if let last = messages.lastIndex(where: { $0.compactionSummary != nil }) {
             start = last + 1
             out.append(LLMMessage(role: .user, text: AgentPrompt.summaryPreamble + messages[last].compactionSummary!))
@@ -882,12 +1239,13 @@ final class LocalChatModel: ChatController {
                 out.append(LLMMessage(role: .assistant, text: "Понял, продолжаю с учётом этой сводки."))
             }
         }
-        for m in messages[start...] {
+        for (offset, m) in messages[start...].enumerated() {
+            let position = start + offset
             switch m.role {
             case .user:
                 if let shell = m.toolCalls.first {
                     let output = shell.output ?? shell.errorText ?? ""
-                    out.append(LLMMessage(role: .user, text: "Я выполнил в терминале `\(shell.arg("command") ?? "")`:\n```\n\(output.prefix(20_000))\n```"))
+                    out.append(LLMMessage(role: .user, text: "Я выполнил в терминале `\(shell.arg("command") ?? "")`:\n```\n\(trimmed(String(output.prefix(20_000)), at: position))\n```"))
                     continue
                 }
                 var text = ""
@@ -915,7 +1273,7 @@ final class LocalChatModel: ChatController {
                     calls.append(LLMToolCall(id: tool.callID, name: tool.name, arguments: tool.input))
                     results.append(LLMMessage(
                         role: .tool,
-                        text: tool.output ?? tool.errorText ?? "",
+                        text: trimmed(tool.output ?? tool.errorText ?? "", at: position),
                         toolCallID: tool.callID,
                         isError: tool.status == .error
                     ))

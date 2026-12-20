@@ -181,8 +181,8 @@ struct EditMessageSheet: View {
                     .focused($focused)
                     .scrollContentBackground(.hidden)
                     .padding(10)
-                    .background(Color.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.hairline, lineWidth: 1))
+                    .background(Color.surface, in: RoundedRectangle(cornerRadius: Radius.floating))
+                    .overlay(RoundedRectangle(cornerRadius: Radius.floating).stroke(Color.hairline, lineWidth: 1))
                 Text("Ответы после этого сообщения и изменения файлов в них будут отменены.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -232,7 +232,7 @@ struct TerminalSheet: View {
                                     VStack(alignment: .leading, spacing: 4) {
                                         HStack(spacing: 6) {
                                             Text(entry.byAgent ? "агент $" : "$")
-                                                .foregroundStyle(entry.byAgent ? Color.purple : Color.green)
+                                                .foregroundStyle(entry.byAgent ? Color.secondary : Color.primary)
                                             Text(entry.command)
                                                 .foregroundStyle(.primary)
                                             if entry.running { ProgressView().controlSize(.mini) }
@@ -240,7 +240,7 @@ struct TerminalSheet: View {
                                         .fontWeight(.semibold)
                                         if !entry.output.isEmpty {
                                             Text(entry.output)
-                                                .foregroundStyle(entry.exitCode ?? 0 == 0 ? Color.primary.opacity(0.8) : Color.red)
+                                                .foregroundStyle(entry.exitCode ?? 0 == 0 ? Color.primary.opacity(0.8) : Color.statusDanger)
                                         }
                                     }
                                     .id(entry.id)
@@ -260,7 +260,7 @@ struct TerminalSheet: View {
                     .background(Color.codeBackground)
 
                     HStack(spacing: 8) {
-                        Text("$").font(.system(.body, design: .monospaced).weight(.semibold)).foregroundStyle(.green)
+                        Text("$").font(.system(.body, design: .monospaced).weight(.semibold)).foregroundStyle(.primary)
                         TextField("команда", text: $command)
                             .font(.system(.body, design: .monospaced))
                             .textInputAutocapitalization(.never)
@@ -315,7 +315,7 @@ struct TerminalSheet: View {
     }
 
     private var hostPicker: some View {
-        List {
+        NavyList {
             if settings.sshHosts.isEmpty {
                 Section {
                     Text("Добавьте сервер (VPS) в настройках, чтобы выполнять на нём команды прямо из чата — вручную или поручая агенту.")
@@ -361,13 +361,14 @@ struct TerminalSheet: View {
 /// A small ring showing how full the context window is.
 struct ContextRing: View {
     let fraction: Double
+    @Environment(\.accentInk) private var accentInk
 
     var body: some View {
         ZStack {
-            Circle().stroke(Color.secondary.opacity(0.25), lineWidth: 2.5)
+            Circle().stroke(Color.hairline, lineWidth: 2.5)
             Circle()
                 .trim(from: 0, to: min(1, max(0.02, fraction)))
-                .stroke(fraction > 0.8 ? Color.orange : Color.secondary, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                .stroke(fraction > 0.8 ? Color.statusPending : accentInk, style: StrokeStyle(lineWidth: 2.5, lineCap: .butt))
                 .rotationEffect(.degrees(-90))
         }
         .frame(width: 16, height: 16)

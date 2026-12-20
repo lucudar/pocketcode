@@ -41,7 +41,7 @@ struct FileBrowserView: View {
     }
 
     var body: some View {
-        List {
+        NavyList {
             if items.isEmpty {
                 ContentUnavailableView(
                     "Папка пуста",
@@ -64,7 +64,7 @@ struct FileBrowserView: View {
                     } label: {
                         Label("Переименовать", systemImage: "pencil")
                     }
-                    .tint(.orange)
+                    .tint(.gray)
                 }
                 .contextMenu {
                     Button {

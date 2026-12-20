@@ -3,7 +3,10 @@ import SwiftUI
 enum Route: Hashable {
     case projects
     case servers
+    case settings
     case project(Project)
+    case projectSettings(Project)
+    case projectInstructions(Project)
     case files(Project, URL)
     case fileEditor(Project, URL)
     case server(ServerConfig)
@@ -33,8 +36,14 @@ struct RouteView: View {
             ProjectsListView()
         case .servers:
             ServersListView()
+        case .settings:
+            SettingsView()
         case .project(let project):
             ProjectView(project: project)
+        case .projectSettings(let project):
+            ProjectSettingsView(project: project)
+        case .projectInstructions(let project):
+            ProjectInstructionsView(project: project)
         case .files(let project, let dir):
             FileBrowserView(project: project, dir: dir)
         case .fileEditor(let project, let url):

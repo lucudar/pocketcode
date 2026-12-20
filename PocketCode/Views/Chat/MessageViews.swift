@@ -51,6 +51,7 @@ struct ChatTurn: Identifiable {
 /// What a message row can ask the chat to do.
 struct TurnActions {
     var canEdit = false
+    var canSwitchVersions = false
     var isRunning = false
     var root: URL?
     var onEdit: (ChatMessage) -> Void = { _ in }
@@ -59,6 +60,7 @@ struct TurnActions {
     var onRevert: (ChatMessage) -> Void = { _ in }
     var onOpenPath: (String) -> Void = { _ in }
     var onShowChanges: ([FileChange]) -> Void = { _ in }
+    var onSwitchVersion: (ChatMessage, Int) -> Void = { _, _ in }
 }
 
 struct TurnView: View {
@@ -88,9 +90,44 @@ struct TurnView: View {
 
 // MARK: - User
 
+/// The user's prompt, in the style picked in Settings → Interface.
+struct UserBubbleBackground: ViewModifier {
+    @Environment(\.ui) private var ui
+    @Environment(\.accent) private var accent
+    @Environment(\.onAccent) private var onAccent
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Radius.surface)
+        switch ui.userBubble {
+        case .filled:
+            content
+                .foregroundStyle(Color.ink)
+                .background(Color.userBubble, in: shape)
+        case .outlined:
+            content
+                .foregroundStyle(Color.ink)
+                .overlay(shape.stroke(Color.strokeControl, lineWidth: 1))
+        case .accent:
+            content
+                .foregroundStyle(onAccent)
+                .background(accent, in: shape)
+        case .plain:
+            content
+                .foregroundStyle(Color.inkSecondary)
+                .overlay(alignment: .trailing) {
+                    Rectangle().fill(accent).frame(width: 2)
+                }
+        }
+    }
+}
+
 struct UserMessageView: View {
     let message: ChatMessage
     let actions: TurnActions
+    @State private var showActions = false
+
+    private var canAct: Bool { actions.canEdit && !actions.isRunning }
+    private var hasVersions: Bool { actions.canSwitchVersions && message.versionCount > 1 }
 
     var body: some View {
         let attachments = message.attachments
@@ -108,17 +145,66 @@ struct UserMessageView: View {
                     Spacer(minLength: 56)
                     Text(text)
                         .font(.body)
-                        .foregroundStyle(.primary)
-                        .textSelection(.enabled)
-                        .padding(.horizontal, 15)
-                        .padding(.vertical, 10)
-                        .background(Color.userBubble, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                        .lineSpacing(3)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .modifier(UserBubbleBackground())
+                        .contentShape(RoundedRectangle(cornerRadius: Radius.surface))
+                        .onTapGesture {
+                            withAnimation(.snappy) { showActions.toggle() }
+                            Haptics.selection()
+                        }
                         .contextMenu { menu(text) }
                 }
+            }
+            if showActions || hasVersions {
+                actionRow(text)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
         .transition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity), removal: .opacity))
+        .onChange(of: actions.isRunning) { _, running in
+            if running { showActions = false }
+        }
+    }
+
+    private func actionRow(_ text: String) -> some View {
+        HStack(spacing: 2) {
+            if showActions {
+                iconButton("doc.on.doc", "Копировать") {
+                    UIPasteboard.general.string = text
+                    Haptics.success()
+                }
+                if canAct {
+                    iconButton("pencil", "Изменить") { actions.onEdit(message) }
+                    iconButton("arrow.clockwise", "Отправить заново") { actions.onRetry(message) }
+                    iconButton("arrow.uturn.backward", "Вернуться сюда") { actions.onRewind(message) }
+                }
+            }
+            if hasVersions {
+                VersionSwitcher(
+                    index: message.versionIndex,
+                    count: message.versionCount,
+                    enabled: !actions.isRunning
+                ) { actions.onSwitchVersion(message, $0) }
+            }
+        }
+        .foregroundStyle(.secondary)
+    }
+
+    private func iconButton(_ icon: String, _ label: String, action: @escaping () -> Void) -> some View {
+        Button {
+            action()
+            withAnimation(.snappy) { showActions = false }
+        } label: {
+            Image(systemName: icon)
+                .font(.system(size: 13, weight: .medium))
+                .frame(width: 32, height: 28)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
     }
 
     @ViewBuilder
@@ -128,7 +214,7 @@ struct UserMessageView: View {
         } label: {
             Label("Копировать", systemImage: "doc.on.doc")
         }
-        if actions.canEdit && !actions.isRunning {
+        if canAct {
             Button {
                 actions.onEdit(message)
             } label: {
@@ -145,6 +231,43 @@ struct UserMessageView: View {
                 Label("Вернуться сюда", systemImage: "arrow.uturn.backward")
             }
         }
+    }
+}
+
+/// "‹ 2 / 3 ›" — switches between versions of an edited or resent message.
+struct VersionSwitcher: View {
+    let index: Int
+    let count: Int
+    let enabled: Bool
+    let onSelect: (Int) -> Void
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Button {
+                onSelect(index - 1)
+            } label: {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 11, weight: .semibold))
+                    .frame(width: 26, height: 28)
+                    .contentShape(Rectangle())
+            }
+            .disabled(!enabled || index <= 0)
+            Text("\(index + 1) / \(count)")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+            Button {
+                onSelect(index + 1)
+            } label: {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .frame(width: 26, height: 28)
+                    .contentShape(Rectangle())
+            }
+            .disabled(!enabled || index >= count - 1)
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Версия \(index + 1) из \(count)")
     }
 }
 
@@ -165,8 +288,8 @@ struct AttachmentStrip: View {
                         if a.isImage, let root {
                             AttachmentImage(url: root.appendingPathComponent(a.path))
                                 .frame(width: 92, height: 92)
-                                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.hairline, lineWidth: 1))
+                                .clipShape(RoundedRectangle(cornerRadius: Radius.floating))
+                                .overlay(RoundedRectangle(cornerRadius: Radius.floating).stroke(Color.hairline, lineWidth: 1))
                         } else {
                             FileChip(name: a.name, detail: Fmt.bytes(a.size))
                         }
@@ -193,7 +316,7 @@ struct FileChip: View {
                 .font(.system(size: 15))
                 .foregroundStyle(icon.color)
                 .frame(width: 30, height: 30)
-                .background(Color.subtleFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .background(Color.subtleFill, in: RoundedRectangle(cornerRadius: Radius.card))
             VStack(alignment: .leading, spacing: 1) {
                 Text(name)
                     .font(.footnote.weight(.medium))
@@ -210,8 +333,8 @@ struct FileChip: View {
         .padding(.trailing, 12)
         .padding(.vertical, 6)
         .frame(maxWidth: 220, alignment: .leading)
-        .background(Color.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.hairline, lineWidth: 1))
+        .background(Color.surface, in: RoundedRectangle(cornerRadius: Radius.floating))
+        .overlay(RoundedRectangle(cornerRadius: Radius.floating).stroke(Color.hairline, lineWidth: 1))
     }
 }
 
@@ -271,6 +394,7 @@ struct AssistantTurnView: View {
     let turn: ChatTurn
     let actions: TurnActions
     let fontSize: CGFloat
+    @Environment(\.ui) private var ui
 
     private var segments: [Segment] {
         var out: [Segment] = []
@@ -332,7 +456,7 @@ struct AssistantTurnView: View {
     var body: some View {
         let segments = self.segments
         let streaming = turn.streaming
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: ui.density.blockSpacing + 2) {
             ForEach(segments) { segment in
                 view(segment, live: streaming && segment.id == segments.last?.id)
             }
@@ -409,7 +533,9 @@ struct AssistantTurnView: View {
         case .text(_, let text):
             MarkdownView(text: text, codeFontSize: fontSize)
         case .reasoning(_, let text, let isLive, let seconds):
-            ReasoningView(text: text, live: isLive, seconds: seconds)
+            if ui.showReasoning {
+                ReasoningView(text: text, live: isLive, seconds: seconds)
+            }
         case .tools(_, let items):
             if items.count == 1, case .tool(let tool) = items[0] {
                 ToolCallCard(tool: tool, fontSize: fontSize)
@@ -428,7 +554,7 @@ struct AssistantTurnView: View {
                     .textSelection(.enabled)
             }
             .font(.footnote)
-            .foregroundStyle(stopped ? Color.secondary : Color.red)
+            .foregroundStyle(stopped ? Color.secondary : Color.statusDanger)
         }
     }
 }
@@ -599,6 +725,60 @@ enum ActionSummary {
     static func stats(_ changes: [FileChange]) -> (added: Int, removed: Int) {
         changes.reduce((0, 0)) { ($0.0 + $1.added, $0.1 + $1.removed) }
     }
+
+    /// "0,4 с", "12 с", "2 мин 5 с".
+    static func duration(_ seconds: TimeInterval) -> String {
+        if seconds < 1 { return String(format: "%.1f с", seconds).replacingOccurrences(of: ".", with: ",") }
+        let s = Int(seconds.rounded())
+        if s < 60 { return "\(s) с" }
+        return s % 60 == 0 ? "\(s / 60) мин" : "\(s / 60) мин \(s % 60) с"
+    }
+
+    /// Exit code from a shell tool's output ("[код выхода 1 · /path]" or opencode's metadata line).
+    static func exitCode(_ tool: ToolCallInfo) -> Int? {
+        guard ["bash", "shell"].contains(tool.name.lowercased()), let output = tool.output else { return nil }
+        guard let range = output.range(of: "[код выхода ", options: .backwards) else { return nil }
+        let digits = output[range.upperBound...].prefix { $0.isNumber || $0 == "-" }
+        return Int(digits)
+    }
+}
+
+/// One compact line of the live feed: "✓ Чтение ChatView.swift 0,3 с".
+struct ToolStepLine: View {
+    let tool: ToolCallInfo
+
+    var body: some View {
+        let style = ToolStyle.of(tool.name)
+        HStack(spacing: 6) {
+            Group {
+                switch tool.status {
+                case .pending, .running:
+                    BrailleSpinner(size: 12)
+                case .completed:
+                    Image(systemName: style.icon)
+                case .error:
+                    Image(systemName: "exclamationmark.circle")
+                }
+            }
+            .font(.system(size: 10, weight: .medium))
+            .frame(width: 14)
+            Text(tool.status == .running || tool.status == .pending ? ActionSummary.activity(tool) : style.label)
+                .font(.caption.weight(.medium))
+                .lineLimit(1)
+            if tool.status != .running && tool.status != .pending, let subtitle = tool.subtitle {
+                Text((subtitle as NSString).lastPathComponent)
+                    .font(.caption.monospaced())
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            Spacer(minLength: 4)
+            if let d = tool.duration {
+                Text(ActionSummary.duration(d))
+                    .font(.caption2.monospacedDigit())
+            }
+        }
+        .foregroundStyle(tool.status == .error ? Color.statusDanger : Color.secondary)
+    }
 }
 
 struct DiffStats: View {
@@ -608,8 +788,8 @@ struct DiffStats: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            if added > 0 || removed == 0 { Text("+\(added)").foregroundStyle(muted ? Color.secondary : Color.green) }
-            if removed > 0 { Text("−\(removed)").foregroundStyle(muted ? Color.secondary : Color.red) }
+            if added > 0 || removed == 0 { Text("+\(added)").foregroundStyle(muted ? Color.secondary : Color.statusLive) }
+            if removed > 0 { Text("−\(removed)").foregroundStyle(muted ? Color.secondary : Color.statusDanger) }
         }
         .font(.caption.monospacedDigit().weight(.semibold))
         .strikethrough(muted)
@@ -621,7 +801,11 @@ struct ToolGroupView: View {
     let items: [GroupItem]
     let live: Bool
     var fontSize: CGFloat = 13
-    @State private var expanded = false
+    @State private var expandedChoice: Bool?
+    @Environment(\.ui) private var ui
+
+    /// Starts as chosen in Settings → Interface, then follows the user's taps.
+    private var expanded: Bool { expandedChoice ?? (ui.steps == .expanded) }
 
     private var tools: [ToolCallInfo] {
         items.compactMap { if case .tool(let t) = $0 { return t } else { return nil } }
@@ -635,12 +819,12 @@ struct ToolGroupView: View {
         let allReverted = !changes.isEmpty && changes.allSatisfy { $0.reverted == true }
         VStack(alignment: .leading, spacing: 10) {
             Button {
-                withAnimation(.snappy(duration: 0.28)) { expanded.toggle() }
+                withAnimation(.snappy(duration: 0.28)) { expandedChoice = !expanded }
                 Haptics.selection()
             } label: {
                 HStack(spacing: 7) {
                     if running != nil || live && thinkingNow {
-                        ProgressView().controlSize(.mini).frame(width: 16)
+                        BrailleSpinner(size: 12).frame(width: 16)
                     }
                     Text(headerText(running: running))
                         .font(.footnote.weight(.medium))
@@ -654,11 +838,34 @@ struct ToolGroupView: View {
                         .font(.system(size: 9, weight: .bold))
                         .rotationEffect(.degrees(expanded ? 90 : 0))
                     Spacer(minLength: 0)
+                    if running == nil {
+                        Text("\(tools.count)")
+                            .font(.caption2.monospacedDigit().weight(.semibold))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1)
+                            .background(Color.subtleFill, in: RoundedRectangle(cornerRadius: Radius.control))
+                    }
                 }
                 .foregroundStyle(.secondary)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+
+            if !expanded && live && ui.steps != .collapsed {
+                // Live feed: the latest steps, so it's clear what the agent is doing.
+                VStack(alignment: .leading, spacing: 5) {
+                    ForEach(Array(tools.suffix(3).enumerated()), id: \.element.callID) { _, tool in
+                        ToolStepLine(tool: tool)
+                            .transition(.opacity.combined(with: .move(edge: .bottom)))
+                    }
+                }
+                .padding(.leading, 12)
+                .overlay(alignment: .leading) {
+                    Rectangle().fill(Color.hairline).frame(width: 2)
+                }
+                .animation(.snappy, value: tools.map(\.callID))
+                .transition(.opacity)
+            }
 
             if expanded {
                 VStack(alignment: .leading, spacing: 10) {
@@ -753,28 +960,54 @@ struct ToolCallCard: View {
                         DiffStats(added: s.added, removed: s.removed)
                             .layoutPriority(1)
                     }
+                    if let code = ActionSummary.exitCode(tool), code != 0 {
+                        Text("код \(code)")
+                            .font(.caption2.monospacedDigit().weight(.semibold))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1)
+                            .overlay(RoundedRectangle(cornerRadius: Radius.control).stroke(Color.hairline, lineWidth: 1))
+                            .layoutPriority(1)
+                    }
                     if let subs = tool.subCalls, !subs.isEmpty {
                         Text("\(subs.count)")
                             .font(.caption2.monospacedDigit().weight(.semibold))
                             .padding(.horizontal, 6)
                             .padding(.vertical, 1)
-                            .background(Color.subtleFill, in: Capsule())
+                            .background(Color.subtleFill, in: RoundedRectangle(cornerRadius: Radius.control))
                     }
                     Image(systemName: "chevron.right")
                         .font(.system(size: 9, weight: .bold))
                         .rotationEffect(.degrees(expanded ? 90 : 0))
                     Spacer(minLength: 0)
+                    if let d = tool.duration, d >= 1 {
+                        Text(ActionSummary.duration(d))
+                            .font(.caption2.monospacedDigit())
+                            .layoutPriority(1)
+                    }
                 }
-                .foregroundStyle(tool.status == .error ? Color.red : Color.secondary)
+                .foregroundStyle(tool.status == .error ? Color.statusDanger : Color.secondary)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+
+            if !expanded, tool.name == "task", tool.status == .running, let subs = tool.subCalls, !subs.isEmpty {
+                VStack(alignment: .leading, spacing: 5) {
+                    ForEach(subs.suffix(3), id: \.callID) { sub in
+                        ToolStepLine(tool: sub)
+                    }
+                }
+                .padding(.leading, 12)
+                .overlay(alignment: .leading) {
+                    Rectangle().fill(Color.hairline).frame(width: 2)
+                }
+                .animation(.snappy, value: subs.map(\.callID))
+            }
 
             if expanded {
                 detail
                     .padding(10)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.subtleFill.opacity(0.7), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .background(Color.subtleFill.opacity(0.7), in: RoundedRectangle(cornerRadius: Radius.surface))
                     .transition(.opacity)
             }
         }
@@ -784,7 +1017,7 @@ struct ToolCallCard: View {
     private var statusIcon: some View {
         switch tool.status {
         case .pending, .running:
-            ProgressView().controlSize(.mini)
+            BrailleSpinner(size: 12)
         case .completed:
             Image(systemName: isMCP ? "puzzlepiece.extension" : style.icon)
                 .font(.system(size: 12, weight: .medium))
@@ -802,7 +1035,7 @@ struct ToolCallCard: View {
             if tool.status == .error, let err = tool.errorText ?? tool.output {
                 Text(err)
                     .font(.footnote)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(Color.statusDanger)
                     .textSelection(.enabled)
             }
             if name == "task" {
@@ -918,7 +1151,7 @@ struct ChangesCard: View {
                         let icon = FileIcons.icon(for: row.path, isDir: false)
                         Image(systemName: row.deleted ? "trash" : icon.symbol)
                             .font(.system(size: 13))
-                            .foregroundStyle(row.deleted ? Color.red : icon.color)
+                            .foregroundStyle(row.deleted ? Color.statusDanger : icon.color)
                             .frame(width: 18)
                         VStack(alignment: .leading, spacing: 1) {
                             Text((row.path as NSString).lastPathComponent)
@@ -938,7 +1171,7 @@ struct ChangesCard: View {
                         if row.created && !row.reverted {
                             Text("новый")
                                 .font(.caption2.weight(.medium))
-                                .foregroundStyle(.green)
+                                .foregroundStyle(Color.statusLive)
                         }
                         DiffStats(added: row.added, removed: row.removed, muted: row.reverted)
                     }
@@ -979,8 +1212,8 @@ struct ChangesCard: View {
             }
             .buttonStyle(.plain)
         }
-        .background(Color.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.hairline, lineWidth: 1))
+        .background(Color.surface, in: RoundedRectangle(cornerRadius: Radius.floating))
+        .overlay(RoundedRectangle(cornerRadius: Radius.floating).stroke(Color.hairline, lineWidth: 1))
         .confirmationDialog("Отменить изменения этого ответа?", isPresented: $confirm, titleVisibility: .visible) {
             Button("Отменить изменения", role: .destructive) {
                 onRevert()
@@ -1024,7 +1257,7 @@ struct CompactionDivider: View {
                 MarkdownView(text: summary, codeFontSize: 12)
                     .font(.footnote)
                     .padding(12)
-                    .background(Color.subtleFill.opacity(0.6), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .background(Color.subtleFill.opacity(0.6), in: RoundedRectangle(cornerRadius: Radius.surface))
                     .transition(.opacity)
             }
         }
@@ -1044,11 +1277,11 @@ struct ShellCommandView: View {
             } label: {
                 HStack(spacing: 8) {
                     if tool.status == .running || tool.status == .pending {
-                        ProgressView().controlSize(.mini)
+                        BrailleSpinner(size: 12)
                     } else {
                         Image(systemName: "terminal")
                             .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(tool.status == .error ? Color.red : Color.secondary)
+                            .foregroundStyle(tool.status == .error ? Color.statusDanger : Color.secondary)
                     }
                     Text("$ " + (tool.arg("command") ?? ""))
                         .font(.system(size: fontSize, design: .monospaced).weight(.semibold))
@@ -1073,8 +1306,8 @@ struct ShellCommandView: View {
                 .frame(maxHeight: 320)
             }
         }
-        .background(Color.codeBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.hairline, lineWidth: 1))
+        .background(Color.codeBackground, in: RoundedRectangle(cornerRadius: Radius.floating))
+        .overlay(RoundedRectangle(cornerRadius: Radius.floating).stroke(Color.hairline, lineWidth: 1))
     }
 }
 
@@ -1088,7 +1321,7 @@ struct TodoListView: View {
                 let status = todo["status"]?.string ?? "pending"
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Image(systemName: icon(status))
-                        .foregroundStyle(status == "completed" ? Color.green : (status == "in_progress" ? Color.orange : Color.secondary))
+                        .foregroundStyle(status == "in_progress" ? Color.primary : Color.secondary)
                     Text(todo["content"]?.string ?? "")
                         .font(.subheadline)
                         .strikethrough(status == "completed")

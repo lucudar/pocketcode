@@ -8,7 +8,7 @@ struct ServersListView: View {
     @State private var status: [String: Bool] = [:]
 
     var body: some View {
-        List {
+        NavyList {
             if settings.servers.isEmpty {
                 Section {
                     VStack(spacing: 14) {
@@ -16,7 +16,7 @@ struct ServersListView: View {
                             .font(.system(size: 34, weight: .light))
                             .foregroundStyle(.secondary)
                         Text("Компьютеры")
-                            .font(Typo.screenTitle)
+                            .displayTitle(34)
                         Text("Управляйте opencode на своём компьютере с телефона: чаты, файлы и модели остаются там.")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
@@ -26,8 +26,8 @@ struct ServersListView: View {
                                 .font(.subheadline.weight(.medium))
                                 .padding(.horizontal, 18)
                                 .padding(.vertical, 10)
-                                .background(Color.surface, in: Capsule())
-                                .overlay(Capsule().stroke(Color.hairline, lineWidth: 1))
+                                .background(Color.surface, in: RoundedRectangle(cornerRadius: Radius.control))
+                                .overlay(RoundedRectangle(cornerRadius: Radius.control).stroke(Color.hairline, lineWidth: 1))
                         }
                         .buttonStyle(PressableStyle())
                         .padding(.top, 4)
@@ -42,7 +42,7 @@ struct ServersListView: View {
                         NavigationLink(value: Route.server(server)) {
                             ServerRow(server: server, online: status[server.id])
                         }
-                        .listRowBackground(Color.surface)
+                        .listRowBackground(Color.cardBackground)
                         .swipeActions(edge: .trailing) {
                             Button(role: .destructive) { settings.deleteServer(server.id) } label: {
                                 Label("Удалить", systemImage: "trash")
@@ -77,7 +77,7 @@ struct ServersListView: View {
                             .foregroundStyle(.secondary)
                     }
                     .padding(10)
-                    .background(Color.subtleFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .background(Color.subtleFill, in: RoundedRectangle(cornerRadius: Radius.surface))
                     Text("3. Добавьте адрес вида http://192.168.1.10:4096 — телефон и компьютер должны быть в одной сети.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -90,7 +90,7 @@ struct ServersListView: View {
         .warmBackground()
         .navigationTitle("Компьютеры")
         .navigationBarTitleDisplayMode(.large)
-        .toolbarBackground(Color.appBackground, for: .navigationBar)
+        .navBarBackground()
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button(action: addServer) {
@@ -134,7 +134,7 @@ struct ServerRow: View {
                 .font(.system(size: 16))
                 .foregroundStyle(.secondary)
                 .frame(width: 38, height: 38)
-                .background(Color.subtleFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .background(Color.subtleFill, in: RoundedRectangle(cornerRadius: Radius.surface))
             VStack(alignment: .leading, spacing: 2) {
                 Text(server.name)
                     .font(.body.weight(.medium))

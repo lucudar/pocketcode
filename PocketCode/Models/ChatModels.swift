@@ -20,6 +20,13 @@ struct ToolCallInfo: Codable, Hashable {
     var changes: [FileChange]?
     /// Tool calls made by a sub-agent (for the `task` tool).
     var subCalls: [ToolCallInfo]?
+    var startedAt: Date?
+    var endedAt: Date?
+
+    var duration: TimeInterval? {
+        guard let startedAt, let endedAt else { return nil }
+        return endedAt.timeIntervalSince(startedAt)
+    }
 
     var inputJSON: JSONValue? { JSONValue.parse(input) }
 
@@ -110,6 +117,16 @@ struct ChatMessage: Codable, Identifiable, Hashable {
     /// Anthropic thinking signature for this step (needed to continue tool use with thinking on).
     var thinkingSignature: String?
     var thinkingSeconds: Double?
+    /// Earlier versions of the conversation from this user message on (set after editing or resending it).
+    /// Each entry is a whole tail starting with that version of the message.
+    var branches: [[ChatMessage]]?
+    /// Position of the live version among all versions (0-based).
+    var branchPosition: Int?
+    /// Context size reported for this reply (remote sessions).
+    var usageTokens: Int?
+
+    var versionCount: Int { (branches?.count ?? 0) + 1 }
+    var versionIndex: Int { min(branchPosition ?? (branches?.count ?? 0), branches?.count ?? 0) }
 
     init(
         id: String = UUID().uuidString,
@@ -258,6 +275,8 @@ struct ChatSession: Codable, Identifiable, Hashable {
     var sshHostID: String?
     /// Prompt size of the last request, used for the context meter and auto-compaction.
     var contextTokens: Int?
+    /// System prompt chosen for this chat: nil for the default, "none" for no prompt.
+    var promptID: String?
 
     static func new(id: String = UUID().uuidString, model: ModelRef?) -> ChatSession {
         ChatSession(
@@ -348,5 +367,57 @@ enum ReasoningEffort: String, Codable, CaseIterable, Identifiable, Hashable {
         case .xhigh: return 32_000
         case .max: return 48_000
         }
+    }
+}
+
+// MARK: - Tolerant decoding
+
+/// Decodes one element of an array, turning a failure into nil instead of failing the whole array.
+private struct Lossy<T: Decodable>: Decodable {
+    let value: T?
+
+    init(from decoder: Decoder) throws {
+        value = try? T(from: decoder)
+    }
+}
+
+/// A chat with one unreadable message (an unknown part from a newer version, a cut-off write)
+/// still opens: the bad message is skipped instead of the whole chat disappearing.
+extension ChatSession {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? "Чат"
+        let created = (try? c.decodeIfPresent(Date.self, forKey: .createdAt)) ?? nil
+        let updated = (try? c.decodeIfPresent(Date.self, forKey: .updatedAt)) ?? nil
+        createdAt = created ?? updated ?? Date()
+        updatedAt = updated ?? created ?? Date()
+        messages = ((try? c.decodeIfPresent([Lossy<ChatMessage>].self, forKey: .messages)) ?? nil)?.compactMap(\.value) ?? []
+        model = (try? c.decodeIfPresent(ModelRef.self, forKey: .model)) ?? nil
+        mode = ((try? c.decodeIfPresent(AgentMode.self, forKey: .mode)) ?? nil) ?? .build
+        inputTokens = ((try? c.decodeIfPresent(Int.self, forKey: .inputTokens)) ?? nil) ?? 0
+        outputTokens = ((try? c.decodeIfPresent(Int.self, forKey: .outputTokens)) ?? nil) ?? 0
+        effort = (try? c.decodeIfPresent(ReasoningEffort.self, forKey: .effort)) ?? nil
+        sshHostID = (try? c.decodeIfPresent(String.self, forKey: .sshHostID)) ?? nil
+        contextTokens = (try? c.decodeIfPresent(Int.self, forKey: .contextTokens)) ?? nil
+        promptID = (try? c.decodeIfPresent(String.self, forKey: .promptID)) ?? nil
+    }
+}
+
+extension ChatMessage {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        role = try c.decode(ChatRole.self, forKey: .role)
+        parts = ((try? c.decodeIfPresent([Lossy<ChatPart>].self, forKey: .parts)) ?? nil)?.compactMap(\.value) ?? []
+        createdAt = ((try? c.decodeIfPresent(Date.self, forKey: .createdAt)) ?? nil) ?? Date()
+        error = (try? c.decodeIfPresent(String.self, forKey: .error)) ?? nil
+        model = (try? c.decodeIfPresent(String.self, forKey: .model)) ?? nil
+        isStreaming = (try? c.decodeIfPresent(Bool.self, forKey: .isStreaming)) ?? nil
+        thinkingSignature = (try? c.decodeIfPresent(String.self, forKey: .thinkingSignature)) ?? nil
+        thinkingSeconds = (try? c.decodeIfPresent(Double.self, forKey: .thinkingSeconds)) ?? nil
+        branches = (try? c.decodeIfPresent([[ChatMessage]].self, forKey: .branches)) ?? nil
+        branchPosition = (try? c.decodeIfPresent(Int.self, forKey: .branchPosition)) ?? nil
+        usageTokens = (try? c.decodeIfPresent(Int.self, forKey: .usageTokens)) ?? nil
     }
 }

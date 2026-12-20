@@ -10,6 +10,8 @@ struct ChatView: View {
     @EnvironmentObject private var shell: Shell
     @EnvironmentObject private var router: Router
     @Environment(\.accent) private var accent
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.ui) private var ui
 
     @State private var draft = ""
     @FocusState private var inputFocused: Bool
@@ -26,6 +28,8 @@ struct ChatView: View {
     @State private var editing: ChatMessage?
     @State private var rewindTarget: ChatMessage?
     @State private var showTerminal = false
+    @State private var atBottom = true
+    @State private var scrollRequest = 0
 
     private var isEmpty: Bool { controller.messages.isEmpty }
 
@@ -37,19 +41,21 @@ struct ChatView: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 24) {
+                LazyVStack(alignment: .leading, spacing: ui.density.turnSpacing) {
                     ForEach(ChatTurn.build(controller.messages)) { turn in
                         TurnView(turn: turn, actions: turnActions, fontSize: CGFloat(settings.codeFontSize))
                             .id(turn.id)
                     }
                     Color.clear.frame(height: 1).id("bottom")
+                        .onAppear { atBottom = true }
+                        .onDisappear { atBottom = false }
                 }
                 .frame(maxWidth: 760)
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal, 18)
                 .padding(.top, 12)
                 .padding(.bottom, 8)
-                .environment(\.serifText, settings.serifResponses)
+                .dynamicTypeSize(ui.chatScale.size)
                 .environment(\.openURL, OpenURLAction(handler: openLink))
             }
             .scrollDismissesKeyboard(.interactively)
@@ -59,7 +65,10 @@ struct ChatView: View {
                     ChatGreeting(
                         subtitle: greetingSubtitle,
                         needsSetup: controller.contextServer == nil && !settings.hasProvider,
-                        onSetup: { shell.showSettings = true }
+                        onSetup: { shell.showSettings = true },
+                        recent: greetingRecents,
+                        showProject: controller.contextProject?.isGeneral ?? true,
+                        onOpen: { chat in shell.open(.local(chat.project, chat.sessionID)) }
                     )
                     .transition(.opacity)
                 }
@@ -69,6 +78,9 @@ struct ChatView: View {
             }
             .onChange(of: controller.messages.last) { _, _ in
                 if controller.isRunning { proxy.scrollTo("bottom", anchor: .bottom) }
+            }
+            .onChange(of: scrollRequest) { _, _ in
+                withAnimation(.snappy) { proxy.scrollTo("bottom", anchor: .bottom) }
             }
             .onChange(of: inputFocused) { _, focused in
                 guard focused else { return }
@@ -82,7 +94,7 @@ struct ChatView: View {
         }
         .background(Color.appBackground.ignoresSafeArea())
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(Color.appBackground, for: .navigationBar)
+        .navBarBackground()
         .toolbar { toolbarContent }
         .onAppear { controller.onAppear() }
         .onDisappear { controller.onDisappear() }
@@ -97,6 +109,7 @@ struct ChatView: View {
             ) { ref in
                 if let ref { controller.setModel(ref) } else { controller.model = nil }
             }
+            .environmentObject(settings)
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
         }
@@ -110,12 +123,6 @@ struct ChatView: View {
         }
         .sheet(item: $changesToShow) { box in
             ChangesSheet(changes: box.changes)
-        }
-        .sheet(item: $editing) { message in
-            EditMessageSheet(text: message.plainText) { text in
-                controller.edit(messageID: message.id, text: text)
-            }
-            .presentationDetents([.medium, .large])
         }
         .sheet(isPresented: $showTerminal) {
             TerminalSheet(controller: controller) { shell.showSettings = true }
@@ -141,6 +148,9 @@ struct ChatView: View {
         .fileImporter(isPresented: $showFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             addFiles(result)
         }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { controller.appBecameActive() }
+        }
         .onChange(of: controller.restoredDraft) { _, text in
             guard let text else { return }
             draft = text
@@ -149,6 +159,8 @@ struct ChatView: View {
         }
         .animation(.snappy, value: controller.permission)
         .animation(.snappy, value: controller.errorBanner)
+        .animation(.snappy, value: controller.isRunning)
+        .animation(.snappy, value: editing?.id)
         .animation(.easeOut(duration: 0.2), value: isEmpty)
     }
 
@@ -201,8 +213,8 @@ struct ChatView: View {
                 } label: {
                     HStack(spacing: 4) {
                         Text(controller.title)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.primary)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(Color.ink)
                             .lineLimit(1)
                         Image(systemName: "chevron.down")
                             .font(.system(size: 9, weight: .bold))
@@ -244,6 +256,15 @@ struct ChatView: View {
         }
     }
 
+    /// Recent chats to pick up on the empty screen: this project's, or all of them outside a project.
+    private var greetingRecents: [RecentChat] {
+        guard controller.contextServer == nil, let project = controller.contextProject else { return [] }
+        let pool = project.isGeneral
+            ? shell.recents
+            : shell.recents.filter { $0.project.url.path == project.url.path }
+        return Array(pool.filter { !shell.isCurrent($0) }.prefix(3))
+    }
+
     private var greetingSubtitle: String {
         if let server = controller.contextServer { return "Подключено к «\(server.name)»" }
         if let project = controller.contextProject, !project.isGeneral { return "Работаем над «\(project.name)»" }
@@ -254,6 +275,13 @@ struct ChatView: View {
 
     private var bottomBar: some View {
         VStack(spacing: 10) {
+            if !atBottom && !isEmpty && ui.scrollButton {
+                GlassIconButton(icon: "arrow.down", size: 36, label: "Вниз") {
+                    scrollRequest += 1
+                    Haptics.selection()
+                }
+                .transition(.scale.combined(with: .opacity))
+            }
             if let permission = controller.permission {
                 PermissionCard(request: permission) { controller.respondPermission($0) }
                     .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -262,17 +290,15 @@ struct ChatView: View {
                 ErrorBanner(text: error) { controller.errorBanner = nil }
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
-            if isEmpty && controller.permission == nil {
+            if isEmpty && controller.permission == nil && ui.suggestions {
                 SuggestionChips(inProject: controller.contextServer != nil || !(controller.contextProject?.isGeneral ?? true)) { text in
                     draft = text
                     inputFocused = true
                 }
             }
-            if controller.isCompacting {
-                Label("Сжимаю контекст…", systemImage: "arrow.down.right.and.arrow.up.left")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .modifier(Shimmer(active: true))
+            if controller.isRunning && controller.permission == nil && ui.statusRow {
+                AgentStatusBar(state: controller.liveState(), note: controller.retryNote)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
             }
             Composer(
                 text: $draft,
@@ -280,9 +306,12 @@ struct ChatView: View {
                 isRunning: controller.isRunning,
                 attachments: attachments,
                 modelLabel: modelButtonLabel,
+                editingLabel: editing.map { _ in "Изменение сообщения" },
+                hasChips: hasChips,
                 menu: { composerMenu },
                 chips: { composerChips },
                 trailing: { contextGauge },
+                onCancelEdit: cancelEdit,
                 onRemoveAttachment: { item in
                     withAnimation(.snappy) { attachments.removeAll { $0.id == item.id } }
                 },
@@ -298,24 +327,47 @@ struct ChatView: View {
         .padding(.horizontal, 12)
         .padding(.bottom, 6)
         .padding(.top, 4)
-        .background(
-            LinearGradient(colors: [Color.appBackground.opacity(0), Color.appBackground], startPoint: .top, endPoint: .center)
-                .ignoresSafeArea()
-        )
+        .background {
+            // Liquid Glass lets the transcript show through; the flat style fades it out instead.
+            if !ui.glass {
+                LinearGradient(colors: [Color.appBackground.opacity(0), Color.appBackground], startPoint: .top, endPoint: .center)
+                    .ignoresSafeArea()
+            }
+        }
+        .animation(.snappy, value: atBottom)
     }
 
     // MARK: Composer pieces
 
+    private var hasChips: Bool {
+        controller.mode == .plan || controller.sshHost != nil || controller.contextServer != nil
+            || !(controller.contextProject?.isGeneral ?? true) || promptChipVisible
+    }
+
+    private var promptChipVisible: Bool {
+        controller.supportsPrompts && controller.promptID != nil
+    }
+
     @ViewBuilder
     private var composerChips: some View {
         if controller.mode == .plan {
-            ChipButton(icon: "map", text: "План", tint: .blue) {
+            ChipButton(icon: "map", text: "План", tint: .primary, closable: true) {
                 controller.setMode(.build)
                 Haptics.selection()
             }
         }
+        if promptChipVisible {
+            Menu {
+                promptPicker
+            } label: {
+                ChipLabel(icon: "text.quote", text: promptName, tint: .primary)
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+        }
         if let host = controller.sshHost {
-            ChipButton(icon: "terminal", text: host.name, tint: .purple) {
+            ChipButton(icon: "terminal", text: host.name, tint: nil) {
                 showTerminal = true
             }
         }
@@ -326,9 +378,29 @@ struct ChatView: View {
         }
     }
 
+    private var promptName: String {
+        guard let prompt = settings.prompt(forChat: controller.promptID) else { return "Без промпта" }
+        return prompt.name
+    }
+
+    @ViewBuilder
+    private var promptPicker: some View {
+        Picker("Системный промпт", selection: Binding(
+            get: { controller.promptID ?? "default" },
+            set: { controller.setPrompt($0 == "default" ? nil : $0); Haptics.selection() }
+        )) {
+            Label("По умолчанию" + (settings.activePrompt.map { " (\($0.name))" } ?? ""), systemImage: "star")
+                .tag("default")
+            ForEach(settings.systemPrompts) { prompt in
+                Label(prompt.name, systemImage: "text.quote").tag(prompt.id)
+            }
+            Label("Без промпта", systemImage: "nosign").tag(SettingsStore.noPromptID)
+        }
+    }
+
     @ViewBuilder
     private var contextGauge: some View {
-        if controller.supportsCompaction && controller.contextTokens > 0 && controller.contextWindow > 0 {
+        if ui.contextRing && controller.supportsCompaction && controller.contextTokens > 0 && controller.contextWindow > 0 {
             Menu {
                 Section(contextSummary) {
                     Button {
@@ -340,9 +412,13 @@ struct ChatView: View {
                 }
             } label: {
                 ContextRing(fraction: Double(controller.contextTokens) / Double(controller.contextWindow))
-                    .frame(width: 28, height: 34)
+                    .frame(width: 26, height: 32)
                     .contentShape(Rectangle())
             }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .fixedSize()
         }
     }
 
@@ -376,6 +452,27 @@ struct ChatView: View {
             ForEach(AgentMode.allCases) { mode in
                 Label("\(mode.title) — \(mode.subtitle)", systemImage: mode.icon).tag(mode)
             }
+        }
+        if controller.supportsPrompts {
+            Menu {
+                promptPicker
+                Divider()
+                Button {
+                    router.push(.settings)
+                } label: {
+                    Label("Настроить промпты", systemImage: "slider.horizontal.3")
+                }
+            } label: {
+                Label("Промпт: \(promptName)", systemImage: "text.quote")
+            }
+        }
+        if controller.supportsCompaction && !isEmpty {
+            Button {
+                controller.compact()
+            } label: {
+                Label("Сжать контекст", systemImage: "arrow.down.right.and.arrow.up.left")
+            }
+            .disabled(controller.isRunning)
         }
         if controller.supportsTerminal {
             Button {
@@ -428,12 +525,35 @@ struct ChatView: View {
 
     private func send() {
         let text = draft
+        if let message = editing {
+            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+            editing = nil
+            draft = ""
+            inputFocused = false
+            Haptics.tap()
+            controller.edit(messageID: message.id, text: text)
+            return
+        }
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty else { return }
         draft = ""
         let files = attachments
         attachments = []
         Haptics.tap()
         controller.send(text, attachments: files)
+    }
+
+    private func startEditing(_ message: ChatMessage) {
+        guard !controller.isRunning else { return }
+        editing = message
+        draft = message.plainText
+        inputFocused = true
+        Haptics.selection()
+    }
+
+    private func cancelEdit() {
+        editing = nil
+        draft = ""
+        Haptics.selection()
     }
 
     // MARK: Attachments
@@ -471,14 +591,16 @@ struct ChatView: View {
     private var turnActions: TurnActions {
         TurnActions(
             canEdit: controller.supportsEditing,
+            canSwitchVersions: controller.supportsVersions,
             isRunning: controller.isRunning,
             root: controller.workspaceRoot,
-            onEdit: { editing = $0 },
+            onEdit: { startEditing($0) },
             onRetry: { controller.retry(from: $0.id) },
             onRewind: { rewindTarget = $0 },
             onRevert: { controller.revertTurn($0.id) },
             onOpenPath: { openPath($0) },
-            onShowChanges: { changesToShow = ChangesBox(changes: $0) }
+            onShowChanges: { changesToShow = ChangesBox(changes: $0) },
+            onSwitchVersion: { message, index in controller.switchVersion(messageID: message.id, to: index) }
         )
     }
 
@@ -533,7 +655,11 @@ struct ChatGreeting: View {
     let subtitle: String
     let needsSetup: Bool
     let onSetup: () -> Void
+    var recent: [RecentChat] = []
+    var showProject = true
+    var onOpen: (RecentChat) -> Void = { _ in }
     @Environment(\.accent) private var accent
+    @Environment(\.onAccent) private var onAccent
 
     private var greeting: String {
         switch Calendar.current.component(.hour, from: Date()) {
@@ -545,28 +671,63 @@ struct ChatGreeting: View {
     }
 
     var body: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "sparkle")
-                .font(.system(size: 30, weight: .medium))
-                .foregroundStyle(accent)
+        VStack(spacing: 10) {
+            BrandPixel(size: 10, pulsing: false)
+                .padding(.bottom, 6)
             Text(greeting)
-                .font(Typo.greeting)
-                .foregroundStyle(.primary)
+                .displayTitle(44)
+                .foregroundStyle(Color.ink)
             Text(subtitle)
-                .font(.body)
-                .foregroundStyle(.secondary)
+                .font(.system(.footnote, design: .monospaced))
+                .foregroundStyle(Color.inkTertiary)
                 .lineLimit(2)
             if needsSetup {
                 Button(action: onSetup) {
                     Label("Подключить модель", systemImage: "key")
                         .font(.subheadline.weight(.medium))
+                        .foregroundStyle(onAccent)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 10)
-                        .background(Color.surface, in: Capsule())
-                        .overlay(Capsule().stroke(Color.hairline, lineWidth: 1))
+                        .background(accent, in: RoundedRectangle(cornerRadius: Radius.control))
                 }
                 .buttonStyle(PressableStyle())
                 .padding(.top, 8)
+            }
+            if !needsSetup && !recent.isEmpty {
+                VStack(alignment: .leading, spacing: 0) {
+                    SectionCaption("Продолжить")
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 4)
+                    ForEach(recent) { chat in
+                        Button { onOpen(chat) } label: {
+                            HStack(spacing: 10) {
+                                if showProject {
+                                    ProjectTile(project: chat.project, size: 18)
+                                } else {
+                                    Image(systemName: "bubble.left")
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(Color.inkTertiary)
+                                        .frame(width: 18)
+                                }
+                                Text(chat.title)
+                                    .font(.subheadline)
+                                    .foregroundStyle(Color.inkSecondary)
+                                    .lineLimit(1)
+                                Spacer(minLength: 8)
+                                Text(Fmt.short(chat.updatedAt))
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(Color.inkTertiary)
+                            }
+                            .padding(.horizontal, 12)
+                            .frame(height: 38)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(PressableStyle())
+                    }
+                }
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: 360)
+                .padding(.top, 22)
             }
         }
         .multilineTextAlignment(.center)
@@ -579,6 +740,7 @@ struct ChatGreeting: View {
 struct SuggestionChips: View {
     let inProject: Bool
     let onPick: (String) -> Void
+    @Environment(\.ui) private var ui
 
     private struct Item: Identifiable {
         let icon: String
@@ -611,11 +773,11 @@ struct SuggestionChips: View {
                     } label: {
                         Label(item.title, systemImage: item.icon)
                             .font(.subheadline)
-                            .foregroundStyle(.primary)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 9)
-                            .background(Color.surface, in: Capsule())
-                            .overlay(Capsule().stroke(Color.hairline, lineWidth: 1))
+                            .foregroundStyle(Color.inkSecondary)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .glassSurface(RoundedRectangle(cornerRadius: ui.chipRadius, style: .continuous),
+                                          interactive: true, fallback: .subtleFill)
                     }
                     .buttonStyle(PressableStyle())
                 }
@@ -633,15 +795,27 @@ struct ChipLabel: View {
     let icon: String
     let text: String
     let tint: Color?
+    var closable: Bool = false
 
     var body: some View {
-        Label(text, systemImage: icon)
-            .font(.footnote.weight(tint == nil ? .regular : .medium))
-            .foregroundStyle(tint ?? Color.secondary)
-            .lineLimit(1)
-            .padding(.horizontal, 10)
-            .frame(height: 34)
-            .background((tint ?? Color.secondary).opacity(tint == nil ? 0.1 : 0.12), in: Capsule())
+        HStack(spacing: 4) {
+            Image(systemName: icon)
+                .font(.system(size: 11, weight: .semibold))
+            Text(text)
+                .lineLimit(1)
+            if closable {
+                Image(systemName: "xmark")
+                    .font(.system(size: 8, weight: .bold))
+                    .opacity(0.6)
+            }
+        }
+        .font(.caption.weight(tint == nil ? .regular : .medium))
+        .foregroundStyle(tint == nil ? Color.inkSecondary : Color.ink)
+        .padding(.horizontal, 8)
+        .frame(height: 24)
+        .background(Color.subtleFill, in: RoundedRectangle(cornerRadius: Radius.control))
+        .overlay(RoundedRectangle(cornerRadius: Radius.control).stroke(tint == nil ? Color.clear : Color.strokeControl, lineWidth: 1))
+        .fixedSize()
     }
 }
 
@@ -649,13 +823,91 @@ struct ChipButton: View {
     let icon: String
     let text: String
     let tint: Color?
+    var closable: Bool = false
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            ChipLabel(icon: icon, text: text, tint: tint)
+            ChipLabel(icon: icon, text: text, tint: tint, closable: closable)
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// What the agent is doing right now, shown above the composer while it works:
+/// a quiet "working" row with a braille spinner, and a brand-ink timer beside the brand pixel.
+struct AgentStatusBar: View {
+    let state: AgentActivityAttributes.ContentState
+    let note: String?
+    @Environment(\.accentInk) private var accentInk
+    @Environment(\.ui) private var ui
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Group {
+                if state.phase == .waiting {
+                    Image(systemName: "hand.raised")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Color.statusPending)
+                } else if state.phase == .retrying {
+                    Image(systemName: "wifi.exclamationmark")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Color.statusPending)
+                } else {
+                    BrailleSpinner(size: 13)
+                }
+            }
+            .frame(width: 14)
+            Text(note ?? state.action)
+                .font(.footnote)
+                .foregroundStyle(Color.inkTertiary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .contentTransition(.opacity)
+            Spacer(minLength: 6)
+            if state.steps > 0 {
+                Text("\(state.steps) " + ActionSummary.plural(state.steps, "шаг", "шага", "шагов"))
+                    .font(.caption)
+                    .foregroundStyle(Color.inkTertiary)
+                    .monospacedDigit()
+            }
+            BrandPixel(size: 5)
+            Text(timerInterval: state.startedAt...Date.distantFuture, countsDown: false)
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(accentInk)
+                .frame(minWidth: 34, alignment: .trailing)
+                .fixedSize()
+        }
+        .padding(.horizontal, 14)
+        .frame(height: ui.glass ? 34 : 24)
+        .background {
+            if ui.glass {
+                Color.clear.glassSurface(Capsule(), fallback: .surface)
+            }
+        }
+        .frame(maxWidth: 760)
+        .animation(.snappy, value: state.action)
+    }
+}
+
+/// The 2px gradient under the composer card: brand → red → yellow.
+struct SpectrumEdge: View {
+    var focused: Bool
+    @Environment(\.accent) private var accent
+
+    var body: some View {
+        LinearGradient(
+            stops: [
+                .init(color: accent, location: 0),
+                .init(color: Color(uiColor: Color.hex(0xAA1515)), location: 0.84),
+                .init(color: Color(uiColor: Color.hex(0xDDD61C)), location: 1),
+            ],
+            startPoint: .leading,
+            endPoint: .trailing
+        )
+        .frame(height: 2)
+        .opacity(focused ? 0.8 : 0.4)
+        .animation(.easeOut(duration: 0.18), value: focused)
     }
 }
 
@@ -665,22 +917,45 @@ struct Composer<MenuContent: View, Chips: View, Trailing: View>: View {
     let isRunning: Bool
     let attachments: [PendingAttachment]
     let modelLabel: String
+    var editingLabel: String? = nil
+    var hasChips: Bool = true
     @ViewBuilder let menu: () -> MenuContent
     @ViewBuilder let chips: () -> Chips
     @ViewBuilder let trailing: () -> Trailing
+    var onCancelEdit: () -> Void = {}
     let onRemoveAttachment: (PendingAttachment) -> Void
     let onModel: () -> Void
     let onSend: () -> Void
     let onStop: () -> Void
-
-    @Environment(\.accent) private var accent
+    @Environment(\.ui) private var ui
 
     private var canSend: Bool {
         !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
+            if let editingLabel {
+                HStack(spacing: 6) {
+                    Image(systemName: "pencil")
+                        .font(.system(size: 11, weight: .semibold))
+                    Text(editingLabel)
+                        .font(.caption.weight(.semibold))
+                    Spacer()
+                    Button(action: onCancelEdit) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 22, height: 22)
+                            .background(Color.subtleFill, in: RoundedRectangle(cornerRadius: Radius.control))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Отменить изменение")
+                }
+                .padding(.horizontal, 6)
+                .padding(.top, 2)
+            }
+
             if !attachments.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
@@ -691,7 +966,7 @@ struct Composer<MenuContent: View, Chips: View, Trailing: View>: View {
                                         .resizable()
                                         .scaledToFill()
                                         .frame(width: 64, height: 64)
-                                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                        .clipShape(RoundedRectangle(cornerRadius: Radius.surface))
                                 } else {
                                     FileChip(name: item.name, detail: Fmt.bytes(item.data.count))
                                         .frame(height: 64)
@@ -715,31 +990,47 @@ struct Composer<MenuContent: View, Chips: View, Trailing: View>: View {
                 }
             }
 
-            TextField("Сообщение", text: $text, axis: .vertical)
-                .lineLimit(1...8)
-                .focused(focused)
-                .font(.body)
-                .padding(.horizontal, 6)
-                .padding(.top, attachments.isEmpty ? 6 : 0)
-
-            HStack(spacing: 8) {
-                Menu {
-                    menu()
-                } label: {
-                    Image(systemName: "plus")
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(.primary)
-                        .frame(width: 34, height: 34)
-                        .overlay(Circle().stroke(Color.hairline, lineWidth: 1))
-                        .contentShape(Circle())
-                }
-
+            if hasChips && editingLabel == nil {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         chips()
                     }
+                    .padding(.horizontal, 2)
                 }
                 .scrollBounceBehavior(.basedOnSize)
+            }
+
+            TextField("Сообщение", text: $text, axis: .vertical)
+                .lineLimit(1...8)
+                .focused(focused)
+                .font(.system(size: 16))
+                .padding(.horizontal, 6)
+                .padding(.top, attachments.isEmpty && !hasChips ? 4 : 0)
+
+            HStack(spacing: 6) {
+                Menu {
+                    menu()
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(Color.ink)
+                        .frame(width: 32, height: 32)
+                        .overlay {
+                            if !ui.glassActive {
+                                RoundedRectangle(cornerRadius: 10).stroke(Color.strokeControl, lineWidth: 1)
+                            }
+                        }
+                        .background {
+                            if ui.glassActive { Circle().fill(Color.subtleFill) }
+                        }
+                        .contentShape(Rectangle())
+                }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .menuIndicator(.hidden)
+                .fixedSize()
+
+                Spacer(minLength: 4)
 
                 trailing()
 
@@ -751,22 +1042,24 @@ struct Composer<MenuContent: View, Chips: View, Trailing: View>: View {
                         Image(systemName: "chevron.down")
                             .font(.system(size: 8, weight: .bold))
                     }
-                    .font(.footnote.weight(.medium))
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: 170, alignment: .trailing)
+                    .font(.system(.footnote, design: .monospaced))
+                    .foregroundStyle(Color.inkSecondary)
+                    .padding(.horizontal, 6)
+                    .frame(height: 32)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .layoutPriority(1)
+                .layoutPriority(-1)
 
                 Button {
                     if isRunning { onStop() } else { onSend() }
                 } label: {
-                    Image(systemName: isRunning ? "stop.fill" : "arrow.up")
+                    Image(systemName: isRunning ? "stop.fill" : (editingLabel == nil ? "arrow.up" : "checkmark"))
                         .font(.system(size: isRunning ? 12 : 15, weight: .bold))
-                        .foregroundStyle(isRunning ? Color.appBackground : Color.white)
-                        .frame(width: 34, height: 34)
+                        .foregroundStyle(isRunning || canSend ? Color.onMono : Color.inkTertiary)
+                        .frame(width: 32, height: 32)
                         .background(
-                            Circle().fill(isRunning ? Color.primary : (canSend ? accent : Color.secondary.opacity(0.3)))
+                            Circle().fill(isRunning || canSend ? Color.mono : Color.subtleFill)
                         )
                         .contentTransition(.symbolEffect(.replace))
                 }
@@ -776,14 +1069,22 @@ struct Composer<MenuContent: View, Chips: View, Trailing: View>: View {
                 .animation(.snappy, value: canSend)
             }
         }
-        .padding(10)
-        .background(Color.surface, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .stroke(Color.hairline, lineWidth: 1)
-        )
-        .shadow(color: .black.opacity(0.06), radius: 14, y: 4)
+        .padding(12)
+        .glassSurface(RoundedRectangle(cornerRadius: ui.composerRadius, style: .continuous), stroke: false)
+        .overlay {
+            if ui.spectrumEdge {
+                ZStack(alignment: .bottom) {
+                    Color.clear
+                    SpectrumEdge(focused: focused.wrappedValue)
+                        .padding(.horizontal, ui.glassActive ? ui.composerRadius * 0.6 : 0)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: ui.composerRadius, style: .continuous))
+                .allowsHitTesting(false)
+            }
+        }
+        .shadow(color: .black.opacity(ui.glassActive ? 0 : 0.22), radius: 18, y: 8)
         .animation(.snappy, value: attachments)
+        .animation(.snappy, value: editingLabel)
     }
 }
 
@@ -792,11 +1093,12 @@ struct Composer<MenuContent: View, Chips: View, Trailing: View>: View {
 struct ErrorBanner: View {
     let text: String
     let onClose: () -> Void
+    @Environment(\.ui) private var ui
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: "exclamationmark.circle")
-                .foregroundStyle(.orange)
+                .foregroundStyle(Color.statusDanger)
             Text(text)
                 .font(.footnote)
                 .lineLimit(4)
@@ -809,8 +1111,8 @@ struct ErrorBanner: View {
             .buttonStyle(.plain)
         }
         .padding(12)
-        .background(Color.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.hairline, lineWidth: 1))
+        .glassSurface(RoundedRectangle(cornerRadius: ui.floatingRadius, style: .continuous), tint: Color.statusDanger.opacity(0.12), stroke: false)
+        .overlay(RoundedRectangle(cornerRadius: ui.floatingRadius, style: .continuous).stroke(Color.statusDanger.opacity(0.35), lineWidth: 1))
         .frame(maxWidth: 760)
     }
 }
@@ -819,9 +1121,15 @@ struct PermissionCard: View {
     let request: PermissionRequest
     let respond: (String) -> Void
     @Environment(\.accent) private var accent
+    @Environment(\.onAccent) private var onAccent
+    @Environment(\.ui) private var ui
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                StatusChip(text: "Разрешение", tint: .statusPending)
+                Spacer()
+            }
             Text(request.title)
                 .font(.subheadline.weight(.semibold))
             if let detail = request.detail {
@@ -837,15 +1145,21 @@ struct PermissionCard: View {
                 Spacer()
                 Button("Всегда") { respond("always") }
                     .buttonStyle(.bordered)
-                Button("Разрешить") { respond("once") }
-                    .buttonStyle(.borderedProminent)
+                    .tint(.primary)
+                Button {
+                    respond("once")
+                } label: {
+                    Text("Разрешить").foregroundStyle(onAccent)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(accent)
             }
             .controlSize(.small)
+            .buttonBorderShape(.roundedRectangle(radius: Radius.control))
         }
         .padding(14)
-        .background(Color.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color.hairline, lineWidth: 1))
-        .shadow(color: .black.opacity(0.06), radius: 12, y: 4)
+        .glassSurface(RoundedRectangle(cornerRadius: ui.floatingRadius, style: .continuous))
+        .shadow(color: .black.opacity(ui.glassActive ? 0 : 0.2), radius: 14, y: 6)
         .frame(maxWidth: 760)
     }
 }

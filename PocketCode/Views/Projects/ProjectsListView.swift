@@ -10,6 +10,7 @@ struct ProjectsListView: View {
     @EnvironmentObject private var settings: SettingsStore
     @EnvironmentObject private var projects: ProjectStore
     @EnvironmentObject private var router: Router
+    @EnvironmentObject private var shell: Shell
 
     @State private var sheet: ProjectsSheet?
     @State private var showImporter = false
@@ -22,11 +23,14 @@ struct ProjectsListView: View {
     private var filtered: [Project] {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
         guard !q.isEmpty else { return projects.projects }
-        return projects.projects.filter { $0.name.lowercased().contains(q) }
+        return projects.projects.filter { $0.name.lowercased().contains(q) || $0.meta.summary.lowercased().contains(q) }
     }
 
+    private var pinned: [Project] { filtered.filter(\.meta.pinned) }
+    private var others: [Project] { filtered.filter { !$0.meta.pinned } }
+
     var body: some View {
-        List {
+        NavyList {
             if projects.projects.isEmpty {
                 Section {
                     VStack(spacing: 14) {
@@ -34,7 +38,7 @@ struct ProjectsListView: View {
                             .font(.system(size: 34, weight: .light))
                             .foregroundStyle(.secondary)
                         Text("Проекты")
-                            .font(Typo.screenTitle)
+                            .displayTitle(34)
                         Text("Проект — это папка с кодом, с которой работает агент. Создайте новую, скачайте репозиторий с GitHub или откройте папку из Файлов.")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
@@ -46,8 +50,8 @@ struct ProjectsListView: View {
                                 .font(.subheadline.weight(.medium))
                                 .padding(.horizontal, 18)
                                 .padding(.vertical, 10)
-                                .background(Color.surface, in: Capsule())
-                                .overlay(Capsule().stroke(Color.hairline, lineWidth: 1))
+                                .background(Color.surface, in: RoundedRectangle(cornerRadius: Radius.control))
+                                .overlay(RoundedRectangle(cornerRadius: Radius.control).stroke(Color.hairline, lineWidth: 1))
                         }
                         .padding(.top, 4)
                     }
@@ -56,33 +60,18 @@ struct ProjectsListView: View {
                 }
                 .listRowBackground(Color.clear)
             } else {
+                if !pinned.isEmpty {
+                    Section("Закреплённые") {
+                        ForEach(pinned) { project in row(project) }
+                    }
+                }
                 Section {
-                    ForEach(filtered) { project in
-                        NavigationLink(value: Route.project(project)) {
-                            ProjectRow(project: project)
-                        }
-                        .listRowBackground(Color.surface)
-                        .swipeActions(edge: .trailing) {
-                            Button(role: .destructive) { projectToDelete = project } label: {
-                                Label("Удалить", systemImage: "trash")
-                            }
-                            Button {
-                                renameText = project.name
-                                projectToRename = project
-                            } label: {
-                                Label("Переименовать", systemImage: "pencil")
-                            }
-                            .tint(.gray)
-                        }
-                        .contextMenu {
-                            Button {
-                                renameText = project.name
-                                projectToRename = project
-                            } label: { Label("Переименовать", systemImage: "pencil") }
-                            Button(role: .destructive) { projectToDelete = project } label: {
-                                Label("Удалить", systemImage: "trash")
-                            }
-                        }
+                    ForEach(others) { project in row(project) }
+                } header: {
+                    if !pinned.isEmpty { Text("Все проекты") }
+                } footer: {
+                    if !query.isEmpty && filtered.isEmpty {
+                        Text("Ничего не найдено")
                     }
                 }
             }
@@ -91,9 +80,20 @@ struct ProjectsListView: View {
         .warmBackground()
         .navigationTitle("Проекты")
         .navigationBarTitleDisplayMode(.large)
-        .toolbarBackground(Color.appBackground, for: .navigationBar)
+        .navBarBackground()
         .searchable(text: $query, prompt: "Поиск проектов")
         .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Picker("Сортировка", selection: $projects.sort) {
+                        ForEach(ProjectSort.allCases) { sort in
+                            Label(sort.title, systemImage: sort.icon).tag(sort)
+                        }
+                    }
+                } label: {
+                    Image(systemName: "arrow.up.arrow.down")
+                }
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     newMenuItems
@@ -136,7 +136,9 @@ struct ProjectsListView: View {
             titleVisibility: .visible
         ) {
             Button("Удалить проект и чаты", role: .destructive) {
-                if let p = projectToDelete { projects.delete(p) }
+                if let p = projectToDelete {
+                    ProjectActions.delete(p, projects: projects, shell: shell, router: router, navigate: false)
+                }
                 projectToDelete = nil
             }
         } message: {
@@ -146,7 +148,11 @@ struct ProjectsListView: View {
             TextField("Название", text: $renameText)
             Button("Сохранить") {
                 if let p = projectToRename {
-                    do { _ = try projects.rename(p, to: renameText) } catch { alertMessage = error.localizedDescription }
+                    do {
+                        try ProjectActions.rename(p, to: renameText, projects: projects, shell: shell, router: router)
+                    } catch {
+                        alertMessage = error.localizedDescription
+                    }
                 }
                 projectToRename = nil
             }
@@ -156,6 +162,52 @@ struct ProjectsListView: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text(alertMessage ?? "")
+        }
+    }
+
+    private func row(_ project: Project) -> some View {
+        NavigationLink(value: Route.project(project)) {
+            ProjectRow(project: project)
+        }
+        .swipeActions(edge: .trailing) {
+            Button(role: .destructive) { projectToDelete = project } label: {
+                Label("Удалить", systemImage: "trash")
+            }
+            Button {
+                renameText = project.name
+                projectToRename = project
+            } label: {
+                Label("Переименовать", systemImage: "pencil")
+            }
+            .tint(.gray)
+        }
+        .swipeActions(edge: .leading) {
+            Button { projects.togglePin(project) } label: {
+                Label(project.meta.pinned ? "Открепить" : "Закрепить", systemImage: project.meta.pinned ? "pin.slash" : "pin")
+            }
+            .tint(.orange)
+        }
+        .contextMenu {
+            Button { shell.newChat(in: project) } label: { Label("Новый чат", systemImage: "square.and.pencil") }
+            Button { projects.togglePin(project) } label: {
+                Label(project.meta.pinned ? "Открепить" : "Закрепить", systemImage: project.meta.pinned ? "pin.slash" : "pin")
+            }
+            Button { router.push(.projectSettings(project)) } label: { Label("Настройки", systemImage: "slider.horizontal.3") }
+            Button {
+                renameText = project.name
+                projectToRename = project
+            } label: { Label("Переименовать", systemImage: "pencil") }
+            Button {
+                do {
+                    let copy = try projects.duplicate(project)
+                    router.push(.project(copy))
+                } catch {
+                    alertMessage = error.localizedDescription
+                }
+            } label: { Label("Дублировать", systemImage: "plus.square.on.square") }
+            Button(role: .destructive) { projectToDelete = project } label: {
+                Label("Удалить", systemImage: "trash")
+            }
         }
     }
 
@@ -177,19 +229,29 @@ struct ProjectRow: View {
     let project: Project
 
     var body: some View {
-        HStack(spacing: 14) {
-            Image(systemName: "folder")
-                .font(.system(size: 17))
-                .foregroundStyle(.secondary)
-                .frame(width: 38, height: 38)
-                .background(Color.subtleFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        HStack(spacing: 12) {
+            ProjectTile(project: project, size: 38)
             VStack(alignment: .leading, spacing: 2) {
-                Text(project.name)
-                    .font(.body.weight(.medium))
-                    .lineLimit(1)
+                HStack(spacing: 5) {
+                    Text(project.name)
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(Color.ink)
+                        .lineLimit(1)
+                    if project.meta.pinned {
+                        Image(systemName: "pin.fill")
+                            .font(.system(size: 9))
+                            .foregroundStyle(Color.inkTertiary)
+                    }
+                }
+                if !project.meta.summary.isEmpty {
+                    Text(project.meta.summary)
+                        .font(.footnote)
+                        .foregroundStyle(Color.inkSecondary)
+                        .lineLimit(1)
+                }
                 Text(subtitle)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .font(.caption)
+                    .foregroundStyle(Color.inkTertiary)
                     .lineLimit(1)
             }
         }

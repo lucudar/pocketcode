@@ -38,6 +38,13 @@ extension ProviderConfig {
     }
 }
 
+/// A named system prompt. Several can be kept; one is the default and any chat can pick another.
+struct SystemPrompt: Codable, Identifiable, Hashable {
+    var id: String = UUID().uuidString
+    var name: String
+    var text: String
+}
+
 /// A remote MCP server (Streamable HTTP transport).
 struct MCPServerConfig: Codable, Identifiable, Hashable {
     var id: String = UUID().uuidString
@@ -89,8 +96,37 @@ struct Project: Identifiable, Hashable {
     let url: URL
     var sessionCount: Int
     var modified: Date
+    var meta: ProjectMeta = ProjectMeta()
 
     var id: String { name }
+}
+
+/// Per-project settings, stored in `<project>/.pocketcode/project.json`.
+struct ProjectMeta: Codable, Hashable {
+    /// Index into `Palette.tiles`; nil picks a color from the name.
+    var colorIndex: Int?
+    /// SF Symbol for the tile; nil shows the first letter.
+    var icon: String?
+    var summary: String = ""
+    var pinned: Bool = false
+    var createdAt: Date?
+    /// Model new chats in this project start with; nil uses the app default.
+    var model: ModelRef?
+    /// System prompt new chats in this project start with; nil uses the app default.
+    var promptID: String?
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        colorIndex = try c.decodeIfPresent(Int.self, forKey: .colorIndex)
+        icon = try c.decodeIfPresent(String.self, forKey: .icon)
+        summary = try c.decodeIfPresent(String.self, forKey: .summary) ?? ""
+        pinned = try c.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
+        createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt)
+        model = try c.decodeIfPresent(ModelRef.self, forKey: .model)
+        promptID = try c.decodeIfPresent(String.self, forKey: .promptID)
+    }
 }
 
 /// Chats started without a project live in their own small workspace, so the agent

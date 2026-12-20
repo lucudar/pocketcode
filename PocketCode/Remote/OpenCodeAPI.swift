@@ -125,7 +125,7 @@ final class OpenCodeAPI {
         var data: Data
     }
 
-    func prompt(_ sessionID: String, text: String, files: [FilePart] = [], model: ModelRef?, agent: String) async throws {
+    func prompt(_ sessionID: String, text: String, files: [FilePart] = [], model: ModelRef?, agent: String, system: String? = nil) async throws {
         var parts: [[String: Any]] = files.map {
             ["type": "file", "mime": $0.mime, "filename": $0.name,
              "url": "data:\($0.mime);base64,\($0.data.base64EncodedString())"]
@@ -138,7 +138,24 @@ final class OpenCodeAPI {
         if let model {
             body["model"] = ["providerID": model.providerID, "modelID": model.modelID]
         }
+        if let system, !system.isEmpty { body["system"] = system }
         try await json("POST", "session/\(sessionID)/message", body: body, timeout: 3600)
+    }
+
+    /// Session details, including `revert` when part of the history was undone.
+    func session(_ sessionID: String) async throws -> JSONValue {
+        try await json("GET", "session/\(sessionID)")
+    }
+
+    /// Asks the server to summarize the session so it fits the context window again.
+    func summarize(_ sessionID: String, model: ModelRef) async throws {
+        try await json("POST", "session/\(sessionID)/summarize",
+                       body: ["providerID": model.providerID, "modelID": model.modelID], timeout: 900)
+    }
+
+    /// Undoes the message (and everything after it), including its file changes.
+    func revert(_ sessionID: String, messageID: String) async throws {
+        try await json("POST", "session/\(sessionID)/revert", body: ["messageID": messageID])
     }
 
     func abort(_ sessionID: String) async throws {
@@ -151,20 +168,23 @@ final class OpenCodeAPI {
 
     // MARK: Models
 
-    func modelGroups() async throws -> (groups: [ModelGroup], defaults: [String: String]) {
+    func modelGroups() async throws -> (groups: [ModelGroup], defaults: [String: String], limits: [String: Int]) {
         let j = try await json("GET", "config/providers")
         var groups: [ModelGroup] = []
+        var limits: [String: Int] = [:]
         for p in j["providers"]?.array ?? [] {
             guard let pid = p["id"]?.string else { continue }
             var options: [ModelOption] = []
             if let models = p["models"]?.object {
                 for (key, m) in models {
                     let mid = m["id"]?.string ?? key
+                    if let context = m["limit"]?["context"]?.int, context > 0 { limits["\(pid)/\(mid)"] = context }
                     options.append(ModelOption(ref: ModelRef(providerID: pid, modelID: mid), name: m["name"]?.string ?? mid))
                 }
             } else if let models = p["models"]?.array {
                 for m in models {
                     guard let mid = m["id"]?.string else { continue }
+                    if let context = m["limit"]?["context"]?.int, context > 0 { limits["\(pid)/\(mid)"] = context }
                     options.append(ModelOption(ref: ModelRef(providerID: pid, modelID: mid), name: m["name"]?.string ?? mid))
                 }
             }
@@ -175,7 +195,7 @@ final class OpenCodeAPI {
         for (k, v) in j["default"]?.object ?? [:] {
             if let s = v.string { defaults[k] = s }
         }
-        return (groups.sorted { $0.name < $1.name }, defaults)
+        return (groups.sorted { $0.name < $1.name }, defaults, limits)
     }
 
     // MARK: Files
@@ -256,6 +276,11 @@ enum OCMapper {
         var m = ChatMessage(id: id, role: .assistant)
         apply(info: info, to: &m)
         m.parts = (entry["parts"]?.array ?? []).compactMap(part)
+        // The reply written by "summarize" replaces everything above it.
+        if m.role == .assistant, info["summary"]?.bool == true {
+            let text = m.plainText
+            m.parts = [ChatPart(id: id + "-summary", kind: .compaction(text.isEmpty ? "Контекст сжат" : text))]
+        }
         return m
     }
 
@@ -273,6 +298,15 @@ enum OCMapper {
         } else {
             m.error = nil
         }
+        if let tokens = info["tokens"], !tokens.isNull {
+            let input: Int = tokens["input"]?.int ?? 0
+            let output: Int = tokens["output"]?.int ?? 0
+            let reasoning: Int = tokens["reasoning"]?.int ?? 0
+            let cacheRead: Int = tokens["cache"]?["read"]?.int ?? 0
+            let cacheWrite: Int = tokens["cache"]?["write"]?.int ?? 0
+            let total = input + output + reasoning + cacheRead + cacheWrite
+            if total > 0 { m.usageTokens = total }
+        }
         let completed = info["time"]?["completed"]
         m.isStreaming = m.role == .assistant && (completed == nil || completed?.isNull == true) && m.error == nil
     }
@@ -289,7 +323,7 @@ enum OCMapper {
             let state = p["state"]
             let status = ToolStatus(rawValue: state?["status"]?.string ?? "pending") ?? .pending
             let inputValue: JSONValue? = state?["input"]
-            let info = ToolCallInfo(
+            var info = ToolCallInfo(
                 callID: p["callID"]?.string ?? id,
                 name: p["tool"]?.string ?? "tool",
                 input: inputValue?.compactString ?? "{}",
@@ -298,6 +332,8 @@ enum OCMapper {
                 title: state?["title"]?.string,
                 errorText: state?["error"]?.string
             )
+            info.startedAt = date(state?["time"]?["start"])
+            info.endedAt = date(state?["time"]?["end"])
             return ChatPart(id: id, kind: .tool(info))
         case "file":
             return ChatPart(id: id, kind: .file(p["filename"]?.string ?? p["url"]?.string ?? "файл"))

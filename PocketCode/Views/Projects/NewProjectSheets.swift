@@ -13,7 +13,7 @@ struct NewProjectSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            NavyForm {
                 Section {
                     HStack(spacing: 14) {
                         LetterTile(name: name.isEmpty ? "?" : name, size: 52)
@@ -46,7 +46,7 @@ struct NewProjectSheet: View {
                 }
 
                 if let error {
-                    Section { Text(error).foregroundStyle(.red) }
+                    Section { Text(error).foregroundStyle(Color.statusDanger) }
                 }
             }
             .navigationTitle("Новый проект")
@@ -98,7 +98,7 @@ struct GitHubImportSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            NavyForm {
                 Section {
                     HStack(spacing: 12) {
                         IconTile(symbol: "arrow.down.circle", color: .indigo, size: 40)
@@ -148,7 +148,7 @@ struct GitHubImportSheet: View {
                 if let error {
                     Section {
                         Label(error, systemImage: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.red)
+                            .foregroundStyle(Color.statusDanger)
                             .font(.footnote)
                     }
                 }
