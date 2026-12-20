@@ -137,6 +137,7 @@ struct AppShell: View {
         .background(Color.sidebarBackground.ignoresSafeArea())
         .environmentObject(shell)
         .environmentObject(router)
+        .task { DebugLaunch.run(shell: shell, router: router, projects: projects, settings: settings) }
         .onChange(of: shell.showSettings) { _, show in
             guard show else { return }
             shell.showSettings = false
