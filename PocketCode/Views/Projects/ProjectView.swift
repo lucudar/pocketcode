@@ -76,67 +76,33 @@ struct ProjectView: View {
             .listRowBackground(Color.clear)
             .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
 
-            Section {
-                if sessions.isEmpty && loadingChats {
-                    HStack {
-                        Spacer()
-                        ProgressView()
-                        Spacer()
+            if sessions.isEmpty || !query.trimmingCharacters(in: .whitespaces).isEmpty {
+                Section {
+                    if sessions.isEmpty && loadingChats {
+                        HStack {
+                            Spacer()
+                            ProgressView()
+                            Spacer()
+                        }
+                        .padding(.vertical, 8)
+                    } else if sessions.isEmpty {
+                        EmptyRow(icon: "bubble.left.and.bubble.right", title: "Чатов пока нет", subtitle: "Начните новый чат с агентом")
+                    } else if filtered.isEmpty {
+                        Text("Ничего не найдено").foregroundStyle(Color.inkTertiary)
                     }
-                    .padding(.vertical, 8)
-                } else if sessions.isEmpty {
-                    EmptyRow(icon: "bubble.left.and.bubble.right", title: "Чатов пока нет", subtitle: "Начните новый чат с агентом")
-                } else if filtered.isEmpty {
-                    Text("Ничего не найдено").foregroundStyle(Color.inkTertiary)
+                    ForEach(filtered) { session in chatRow(session) }
+                } header: {
+                    chatsHeader("Чаты", count: filtered.count)
                 }
-                ForEach(filtered) { session in
-                    Button {
-                        shell.open(.local(live, session.id))
-                    } label: {
-                        SessionRow(title: session.title, preview: session.preview, date: session.updatedAt, badge: session.model?.short, mode: session.mode,
-                                   running: ChatControllerCache.shared.isRunning(ChatActions.key(live, session.id)),
-                                   current: ChatActions.isCurrent(session.id, in: live, shell: shell),
-                                   broken: session.broken)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .swipeActions(edge: .trailing) {
-                        Button(role: .destructive) {
-                            deleteChat(session)
-                        } label: {
-                            Label("Удалить", systemImage: "trash")
-                        }
-                        Button {
-                            renameText = session.title
-                            chatToRename = session
-                        } label: {
-                            Label("Переименовать", systemImage: "pencil")
-                        }
-                        .tint(.gray)
-                    }
-                    .contextMenu {
-                        Button {
-                            shell.open(.local(live, session.id))
-                        } label: { Label("Открыть", systemImage: "bubble.left") }
-                        Button {
-                            renameText = session.title
-                            chatToRename = session
-                        } label: { Label("Переименовать", systemImage: "pencil") }
-                        Button(role: .destructive) { deleteChat(session) } label: {
-                            Label("Удалить", systemImage: "trash")
-                        }
-                    }
-                }
-            } header: {
-                HStack {
-                    Text("Чаты")
-                    Spacer()
-                    if sessions.count > 1 {
-                        Text("\(sessions.count)").monospacedDigit()
+            } else {
+                ForEach(Array(DayGroup.split(sessions).enumerated()), id: \.element.title) { index, group in
+                    Section {
+                        ForEach(group.items) { session in chatRow(session) }
+                    } header: {
+                        chatsHeader(group.title, count: index == 0 ? sessions.count : nil)
                     }
                 }
             }
-
             Section("О проекте") {
                 infoRow("Папка", value: live.url.lastPathComponent, mono: true)
                 if let stats {
@@ -214,6 +180,62 @@ struct ProjectView: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text(errorText ?? "")
+        }
+    }
+
+    private func chatsHeader(_ title: String, count: Int?) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            if let count, count > 1 {
+                Text(Fmt.plural(count, "чат", "чата", "чатов")).monospacedDigit()
+            }
+        }
+    }
+
+    /// The model badge is shown only when a chat uses something other than the usual model.
+    private func badge(for session: SessionSummary) -> String? {
+        guard let model = session.model else { return nil }
+        let usual = live.meta.model ?? settings.defaultModel
+        return model == usual ? nil : model.short
+    }
+
+    private func chatRow(_ session: SessionSummary) -> some View {
+        Button {
+            shell.open(.local(live, session.id))
+        } label: {
+            SessionRow(title: session.title, preview: session.preview, date: session.updatedAt, badge: badge(for: session), mode: session.mode,
+                       running: ChatControllerCache.shared.isRunning(ChatActions.key(live, session.id)),
+                       current: ChatActions.isCurrent(session.id, in: live, shell: shell),
+                       broken: session.broken)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .swipeActions(edge: .trailing) {
+            Button(role: .destructive) {
+                deleteChat(session)
+            } label: {
+                Label("Удалить", systemImage: "trash")
+            }
+            Button {
+                renameText = session.title
+                chatToRename = session
+            } label: {
+                Label("Переименовать", systemImage: "pencil")
+            }
+            .tint(.gray)
+        }
+        .contextMenu {
+            Button {
+                shell.open(.local(live, session.id))
+            } label: { Label("Открыть", systemImage: "bubble.left") }
+            Button {
+                renameText = session.title
+                chatToRename = session
+            } label: { Label("Переименовать", systemImage: "pencil") }
+            Button(role: .destructive) { deleteChat(session) } label: {
+                Label("Удалить", systemImage: "trash")
+            }
         }
     }
 
@@ -693,5 +715,32 @@ struct SessionRow: View {
             }
         }
         .padding(.vertical, 4)
+    }
+}
+
+/// Chats grouped by when they were last active: today, yesterday, this week, this month, earlier.
+struct DayGroup {
+    let title: String
+    let items: [SessionSummary]
+
+    static func split(_ items: [SessionSummary], now: Date = Date()) -> [DayGroup] {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: now)
+        func bucket(_ date: Date) -> Int {
+            let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: today).day ?? 0
+            switch days {
+            case ..<1: return 0
+            case 1: return 1
+            case 2..<7: return 2
+            case 7..<30: return 3
+            default: return 4
+            }
+        }
+        let titles = ["Сегодня", "Вчера", "На этой неделе", "В этом месяце", "Ранее"]
+        var buckets = Array(repeating: [SessionSummary](), count: titles.count)
+        for item in items { buckets[bucket(item.updatedAt)].append(item) }
+        return buckets.enumerated().compactMap { index, list in
+            list.isEmpty ? nil : DayGroup(title: titles[index], items: list)
+        }
     }
 }

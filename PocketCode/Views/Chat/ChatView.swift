@@ -65,7 +65,10 @@ struct ChatView: View {
                     ChatGreeting(
                         subtitle: greetingSubtitle,
                         needsSetup: controller.contextServer == nil && !settings.hasProvider,
-                        onSetup: { shell.showSettings = true }
+                        onSetup: { shell.showSettings = true },
+                        recent: greetingRecents,
+                        showProject: controller.contextProject?.isGeneral ?? true,
+                        onOpen: { chat in shell.open(.local(chat.project, chat.sessionID)) }
                     )
                     .transition(.opacity)
                 }
@@ -251,6 +254,15 @@ struct ChatView: View {
         } else {
             shell.newChat(in: controller.contextProject)
         }
+    }
+
+    /// Recent chats to pick up on the empty screen: this project's, or all of them outside a project.
+    private var greetingRecents: [RecentChat] {
+        guard controller.contextServer == nil, let project = controller.contextProject else { return [] }
+        let pool = project.isGeneral
+            ? shell.recents
+            : shell.recents.filter { $0.project.url.path == project.url.path }
+        return Array(pool.filter { !shell.isCurrent($0) }.prefix(3))
     }
 
     private var greetingSubtitle: String {
@@ -643,6 +655,9 @@ struct ChatGreeting: View {
     let subtitle: String
     let needsSetup: Bool
     let onSetup: () -> Void
+    var recent: [RecentChat] = []
+    var showProject = true
+    var onOpen: (RecentChat) -> Void = { _ in }
     @Environment(\.accent) private var accent
     @Environment(\.onAccent) private var onAccent
 
@@ -677,6 +692,42 @@ struct ChatGreeting: View {
                 }
                 .buttonStyle(PressableStyle())
                 .padding(.top, 8)
+            }
+            if !needsSetup && !recent.isEmpty {
+                VStack(alignment: .leading, spacing: 0) {
+                    SectionCaption("Продолжить")
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 4)
+                    ForEach(recent) { chat in
+                        Button { onOpen(chat) } label: {
+                            HStack(spacing: 10) {
+                                if showProject {
+                                    ProjectTile(project: chat.project, size: 18)
+                                } else {
+                                    Image(systemName: "bubble.left")
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(Color.inkTertiary)
+                                        .frame(width: 18)
+                                }
+                                Text(chat.title)
+                                    .font(.subheadline)
+                                    .foregroundStyle(Color.inkSecondary)
+                                    .lineLimit(1)
+                                Spacer(minLength: 8)
+                                Text(Fmt.short(chat.updatedAt))
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(Color.inkTertiary)
+                            }
+                            .padding(.horizontal, 12)
+                            .frame(height: 38)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(PressableStyle())
+                    }
+                }
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: 360)
+                .padding(.top, 22)
             }
         }
         .multilineTextAlignment(.center)

@@ -553,7 +553,7 @@ struct SidebarView: View {
                         Text("Нет чатов · начать")
                             .font(.footnote)
                             .foregroundStyle(Color.inkTertiary)
-                            .padding(.leading, 40)
+                            .padding(.leading, 58)
                             .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
                             .contentShape(Rectangle())
                     }
@@ -573,7 +573,7 @@ struct SidebarView: View {
                 Rectangle()
                     .fill(Color.ink.opacity(0.16))
                     .frame(width: 1)
-                    .padding(.leading, 31)
+                    .padding(.leading, 39)
                     .padding(.vertical, 2)
             }
             .padding(.bottom, 4)
@@ -644,7 +644,7 @@ struct SidebarView: View {
             Text(title)
                 .font(.footnote.weight(.medium))
                 .foregroundStyle(Color.inkTertiary)
-                .padding(.leading, 44)
+                .padding(.leading, 58)
                 .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
                 .contentShape(Rectangle())
         }
@@ -926,10 +926,15 @@ private struct RecentRow: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.leading, nested ? 44 : 12)
-            .padding(.trailing, 12)
-            .frame(minHeight: 32)
+            .padding(.horizontal, 12)
+            .frame(minHeight: nested ? 34 : 32)
             .padding(.vertical, nested ? 0 : 3)
+            .background(
+                selected ? Color.subtleFill : Color.clear,
+                in: RoundedRectangle(cornerRadius: Radius.surface)
+            )
+            // Nested chats line up with the project name, right of the indentation guide.
+            .padding(.leading, nested ? 46 : 0)
             .contentShape(Rectangle())
         }
         .buttonStyle(SidebarButtonStyle())
