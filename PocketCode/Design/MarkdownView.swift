@@ -110,6 +110,14 @@ enum MarkdownParser {
 
     private static let orderedRegex = try? NSRegularExpression(pattern: "^(\\d+)[.)]\\s+(.*)$")
 
+    /// A closing fence repeats the opening character at least as many times and has nothing after it,
+    /// so a line such as "```swift" inside the block (or inside a longer fence) doesn't end it.
+    static func isClosingFence(_ line: String, mark: Character, length: Int) -> Bool {
+        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        let run = trimmed.prefix { $0 == mark }.count
+        return run >= length && run == trimmed.count
+    }
+
     static func parse(_ text: String) -> [MDBlock] {
         var blocks: [MDBlock] = []
         var paragraph: [String] = []
@@ -131,11 +139,12 @@ enum MarkdownParser {
             // Fenced code
             if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
                 flush()
-                let fence = String(trimmed.prefix(3))
-                let lang = String(trimmed.dropFirst(3)).trimmingCharacters(in: .whitespaces)
+                let mark: Character = trimmed.hasPrefix("~") ? "~" : "`"
+                let length = trimmed.prefix { $0 == mark }.count
+                let lang = String(trimmed.dropFirst(length)).trimmingCharacters(in: .whitespaces)
                 var code: [String] = []
                 i += 1
-                while i < lines.count && !lines[i].trimmingCharacters(in: .whitespaces).hasPrefix(fence) {
+                while i < lines.count && !isClosingFence(lines[i], mark: mark, length: length) {
                     code.append(lines[i])
                     i += 1
                 }

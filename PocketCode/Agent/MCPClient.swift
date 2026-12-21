@@ -14,6 +14,9 @@ actor MCPClient {
     private var nextID = 1
     private var initialized = false
     private static let protocolVersion = "2025-06-18"
+    /// The version the server agreed to in `initialize`. Later requests must carry it rather than the one
+    /// we asked for: a server that only speaks an older version rejects the newer header.
+    private var negotiatedVersion: String?
 
     init(config: MCPServerConfig, header rawHeader: String?) {
         self.config = config
@@ -88,7 +91,8 @@ actor MCPClient {
             "capabilities": .object([:]),
             "clientInfo": .object(["name": .string("PocketCode"), "version": .string("1.0")]),
         ])
-        _ = try await request("initialize", params: params)
+        let result = try await request("initialize", params: params)
+        negotiatedVersion = result["protocolVersion"]?.string
         initialized = true
         try? await send(["jsonrpc": "2.0", "method": "notifications/initialized"], expectResponseID: nil)
     }
@@ -107,6 +111,7 @@ actor MCPClient {
             // Start a new session once and repeat the request.
             sessionID = nil
             initialized = false
+            negotiatedVersion = nil
             try await ensureInitialized()
             reply = try await send(body, expectResponseID: id)
         }
@@ -131,7 +136,7 @@ actor MCPClient {
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("application/json, text/event-stream", forHTTPHeaderField: "Accept")
         if initialized || body["method"] as? String != "initialize" {
-            req.setValue(Self.protocolVersion, forHTTPHeaderField: "MCP-Protocol-Version")
+            req.setValue(negotiatedVersion ?? Self.protocolVersion, forHTTPHeaderField: "MCP-Protocol-Version")
         }
         if let sessionID { req.setValue(sessionID, forHTTPHeaderField: "Mcp-Session-Id") }
         if let header { req.setValue(header.value, forHTTPHeaderField: header.name) }
