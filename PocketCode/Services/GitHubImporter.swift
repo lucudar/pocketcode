@@ -93,6 +93,9 @@ struct GitHubImporter {
             let ext = (path as NSString).pathExtension.lowercased()
             let mode = entry["mode"]?.string ?? "100644"
             guard size < 1_500_000, !Self.binaryExtensions.contains(ext), mode != "120000" else { return nil }
+            // .git and .pocketcode belong to the app: they are never taken from a repository, so project
+            // settings, chats and the default prompt can't arrive with someone else's code.
+            guard !GitIgnore.isAlwaysIgnored(path) else { return nil }
             if let sha = entry["sha"]?.string { entries[path] = GitHubLink.Entry(sha: sha, mode: mode) }
             return path
         }

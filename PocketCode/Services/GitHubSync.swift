@@ -77,6 +77,11 @@ struct GitIgnore {
     /// Never synced, whatever `.gitignore` says.
     static let alwaysIgnored: Set<String> = [".git", ".pocketcode", ".DS_Store"]
 
+    /// Whether any part of `path` is one of the names that are never synced.
+    static func isAlwaysIgnored(_ path: String) -> Bool {
+        path.split(separator: "/").contains { alwaysIgnored.contains(String($0)) }
+    }
+
     init() {}
 
     init(_ text: String, base: String = "") {
@@ -228,9 +233,11 @@ enum SyncPlanner {
     }
 
     /// Three-way merge of file states. `skip` says which remote files are not downloaded (binaries, huge files)
-    /// when the phone has never had them.
+    /// when the phone has never had them. `occupied` says that the phone has a file at that path which is
+    /// not synced (ignored by `.gitignore`), so a new remote file must not replace it.
     static func pull(base: [String: String], local: [String: String], remote: [String: String],
-                     skip: (String) -> Bool = { _ in false }) -> PullPlan {
+                     skip: (String) -> Bool = { _ in false },
+                     occupied: (String) -> Bool = { _ in false }) -> PullPlan {
         var plan = PullPlan()
         let paths = Set(base.keys).union(local.keys).union(remote.keys)
         for path in paths.sorted() {
@@ -240,7 +247,7 @@ enum SyncPlanner {
             } else if l == b {
                 // Untouched on the phone: take GitHub's version.
                 if let r {
-                    if b == nil && skip(path) { continue }
+                    if b == nil && (skip(path) || occupied(path)) { continue }
                     plan.download.append(path)
                     plan.base[path] = r
                 } else {
@@ -379,6 +386,9 @@ struct GitHubSync {
             guard entry["type"]?.string == "blob", let path = entry["path"]?.string, let sha = entry["sha"]?.string else { continue }
             let mode = entry["mode"]?.string ?? "100644"
             guard mode != "120000" else { continue }
+            // .git and .pocketcode belong to the phone: a copy committed to the repository is never
+            // downloaded over them, tracked or deleted by a push.
+            guard !GitIgnore.isAlwaysIgnored(path) else { continue }
             files[path] = GitHubLink.Entry(sha: sha, mode: mode)
             sizes[path] = entry["size"]?.int ?? 0
         }
@@ -445,12 +455,24 @@ struct GitHubSync {
         await progress("Проверяю GitHub…")
         let remote = try await self.remote(owner: link.owner, repo: link.repo, branch: link.branch)
         let local = Self.localFiles(root: root, tracked: Set(link.files.keys))
+        let fm = FileManager.default
         let plan = SyncPlanner.pull(
             base: link.baseShas,
             local: local,
             remote: remote.files.mapValues(\.sha),
-            skip: { skipsDownload($0, size: remote.sizes[$0] ?? 0) }
+            skip: { skipsDownload($0, size: remote.sizes[$0] ?? 0) },
+            occupied: { path in
+                guard let url = try? fileURL(path) else { return false }
+                return fm.fileExists(atPath: url.path)
+            }
         )
+
+        // Deletions go first, so a file that became a folder on GitHub (or the reverse) can be written.
+        for path in plan.delete {
+            let url = try fileURL(path)
+            try? fm.removeItem(at: url)
+            pruneEmptyFolders(from: url.deletingLastPathComponent())
+        }
 
         let downloads: [(path: String, sha: String)] = plan.download.compactMap { path in
             remote.files[path].map { (path, $0.sha) }
@@ -472,12 +494,6 @@ struct GitHubSync {
                     next += 1
                 }
             }
-        }
-        let fm = FileManager.default
-        for path in plan.delete {
-            let url = try fileURL(path)
-            try? fm.removeItem(at: url)
-            pruneEmptyFolders(from: url.deletingLastPathComponent())
         }
 
         var updated = link
@@ -637,9 +653,14 @@ struct GitHubSync {
         for attempt in 0..<5 {
             do {
                 return try await link(owner: owner, repo: repo, branch: branch, progress: progress)
+            } catch is CancellationError {
+                throw CancellationError()
             } catch {
                 lastError = error
-                try await Task.sleep(nanoseconds: UInt64(attempt + 1) * 1_000_000_000)
+                // No point in waiting after the last attempt.
+                if attempt < 4 {
+                    try await Task.sleep(nanoseconds: UInt64(attempt + 1) * 1_000_000_000)
+                }
             }
         }
         throw lastError ?? LLMError(message: "Не удалось подключить созданный репозиторий")

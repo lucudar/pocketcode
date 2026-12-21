@@ -52,6 +52,13 @@ final class GitIgnoreTests: XCTestCase {
         XCTAssertFalse(empty.isIgnored("README.md", isDirectory: false))
     }
 
+    func testAlwaysIgnoredPaths() {
+        XCTAssertTrue(GitIgnore.isAlwaysIgnored(".pocketcode/github.json"))
+        XCTAssertTrue(GitIgnore.isAlwaysIgnored("sub/.git/config"))
+        XCTAssertFalse(GitIgnore.isAlwaysIgnored("src/.gitignore"))
+        XCTAssertFalse(GitIgnore.isAlwaysIgnored("pocketcode/readme.md"))
+    }
+
     func testNestedGitignoreAppliesToItsFolder() {
         var nested = GitIgnore()
         nested.add("*.gen.swift", base: "App")
@@ -112,6 +119,19 @@ final class SyncPlannerTests: XCTestCase {
         let plan = SyncPlanner.pull(base: [:], local: [:], remote: ["logo.png": "1", "a.txt": "2"], skip: { $0.hasSuffix(".png") })
         XCTAssertEqual(plan.download, ["a.txt"])
         XCTAssertNil(plan.base["logo.png"])
+    }
+
+    func testPullLeavesUnsyncedLocalFilesAlone() {
+        // The phone ignores `.env`, so it isn't in `local`, but GitHub has one: the phone's copy stays and isn't tracked.
+        let plan = SyncPlanner.pull(base: [:], local: [:], remote: [".env": "1", "a.txt": "2"], occupied: { $0 == ".env" })
+        XCTAssertEqual(plan.download, ["a.txt"])
+        XCTAssertNil(plan.base[".env"])
+    }
+
+    func testPullStillUpdatesTrackedFiles() {
+        let plan = SyncPlanner.pull(base: ["a": "1"], local: ["a": "1"], remote: ["a": "2"], occupied: { _ in true })
+        XCTAssertEqual(plan.download, ["a"])
+        XCTAssertEqual(plan.base, ["a": "2"])
     }
 
     func testIdenticalFilesAreInSync() {
