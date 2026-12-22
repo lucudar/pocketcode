@@ -118,9 +118,7 @@ actor SSHTerminal {
         try await connect()
         guard let client else { throw LLMError(message: "Нет соединения") }
         let marker = "__PC_" + UUID().uuidString.prefix(8) + "__"
-        var script = ""
-        if let cwd { script += "cd \(Self.quote(cwd)) 2>/dev/null\n" }
-        script += "{\n\(command)\n} 2>&1 </dev/null\n__pc=$?\nprintf '\\n\(marker)%s|%s\\n' \"$__pc\" \"$(pwd)\"\n"
+        let script = Self.makeScript(command, cwd: cwd, marker: marker)
 
         let buffer: ByteBuffer
         do {
@@ -143,7 +141,26 @@ actor SSHTerminal {
             throw LLMError(message: "Соединение с \(host.address) прервано: \(Self.describe(error))")
         }
 
-        var text = String(buffer: buffer)
+        let result = Self.parseResult(String(buffer: buffer), marker: marker, cwd: cwd)
+        cwd = result.cwd
+        return result
+    }
+
+    /// Plain sh, kept separate so its safety guard can be tested without an SSH server.
+    static func makeScript(_ command: String, cwd: String?, marker: String) -> String {
+        var script = ""
+        if let cwd {
+            // Abort only this command; the marker resets cwd to the login directory
+            // so both the agent and the human terminal can explicitly cd elsewhere next.
+            let error = "Не удалось перейти в папку \(cwd). Команда не выполнена. Текущая папка сброшена на:"
+            script += "if ! cd \(Self.quote(cwd)) 2>/dev/null; then\nprintf '%s\\n' \(Self.quote(error)) \"$(pwd)\"\nprintf '\\n\(marker)%s|%s\\n' '1' \"$(pwd)\"\nexit 1\nfi\n"
+        }
+        script += "{\n\(command)\n} 2>&1 </dev/null\n__pc=$?\nprintf '\\n\(marker)%s|%s\\n' \"$__pc\" \"$(pwd)\"\n"
+        return script
+    }
+
+    static func parseResult(_ response: String, marker: String, cwd: String?) -> ShellResult {
+        var text = response
         var exitCode = 0
         var newCwd = cwd ?? "~"
         if let range = text.range(of: "\n" + marker, options: .backwards) {
@@ -153,7 +170,6 @@ actor SSHTerminal {
             if parts.count > 1 { newCwd = String(parts[1]) }
             text = String(text[..<range.lowerBound])
         }
-        cwd = newCwd
         return ShellResult(output: text, exitCode: exitCode, cwd: newCwd)
     }
 
