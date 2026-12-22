@@ -19,6 +19,7 @@ struct ProjectView: View {
     @State private var renameText = ""
     @State private var confirmClear = false
     @State private var confirmDelete = false
+    @State private var githubLink: GitHubLink?
 
     private var live: Project { projects.current(project) }
 
@@ -116,6 +117,22 @@ struct ProjectView: View {
                     infoRow("Активность", value: Fmt.relative(live.modified))
                 }
                 infoRow("Модель чатов", value: live.meta.model.flatMap { settings.resolve($0)?.ref.short } ?? "Как в настройках")
+                Button { router.push(.github(live)) } label: {
+                    HStack {
+                        Text("GitHub").foregroundStyle(Color.inkSecondary)
+                        Spacer()
+                        Text(githubLink?.fullName ?? "Не привязан")
+                            .font(githubLink == nil ? .body : .footnote.monospaced())
+                            .foregroundStyle(githubLink == nil ? Color.inkTertiary : Color.ink)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Color.inkTertiary)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
             }
         }
         .listStyle(.insetGrouped)
@@ -135,6 +152,7 @@ struct ProjectView: View {
                     Divider()
                     Button { duplicate() } label: { Label("Дублировать", systemImage: "plus.square.on.square") }
                     Button { exportZip() } label: { Label("Экспорт в ZIP", systemImage: "square.and.arrow.up") }
+                    Button { router.push(.github(live)) } label: { Label("GitHub", systemImage: "arrow.triangle.branch") }
                     if !sessions.isEmpty {
                         Button(role: .destructive) { confirmClear = true } label: { Label("Удалить все чаты", systemImage: "bubble.left.and.exclamationmark.bubble.right") }
                     }
@@ -262,6 +280,7 @@ struct ProjectView: View {
     private func reload() {
         projects.reload()
         let url = live.url
+        githubLink = GitHubLink.load(url)
         Task.detached(priority: .userInitiated) {
             let list = SessionStore.summaries(url)
             await MainActor.run {
@@ -416,6 +435,7 @@ struct ProjectSettingsView: View {
 
             Section("Действия") {
                 Button { router.push(.files(live, live.url)) } label: { Label("Открыть файлы", systemImage: "folder") }
+                Button { router.push(.github(live)) } label: { Label("GitHub: отправить и получить", systemImage: "arrow.triangle.branch") }
                 Button(action: duplicate) { Label("Дублировать проект", systemImage: "plus.square.on.square") }
                 Button(role: .destructive) { confirmClear = true } label: {
                     Label("Удалить все чаты", systemImage: "bubble.left.and.exclamationmark.bubble.right")

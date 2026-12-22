@@ -296,6 +296,13 @@ struct ChatView: View {
                     inputFocused = true
                 }
             }
+            if controller.isRunning && controller.permission == nil {
+                let todos = controller.todos
+                if todos.contains(where: \.isOpen) {
+                    TodoStrip(todos: todos)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
             if controller.isRunning && controller.permission == nil && ui.statusRow {
                 AgentStatusBar(state: controller.liveState(), note: controller.retryNote)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -887,6 +894,75 @@ struct AgentStatusBar: View {
         }
         .frame(maxWidth: 760)
         .animation(.snappy, value: state.action)
+    }
+}
+
+/// The agent's task list while it works: progress and the current item; tap to see the whole list.
+struct TodoStrip: View {
+    let todos: [AgentTodo]
+    @State private var expanded = false
+    @Environment(\.accentInk) private var accentInk
+    @Environment(\.ui) private var ui
+
+    private var done: Int { todos.filter { $0.status == .completed }.count }
+    private var current: AgentTodo? {
+        todos.first(where: { $0.status == .inProgress }) ?? todos.first(where: { $0.status == .pending })
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Button {
+                withAnimation(.snappy) { expanded.toggle() }
+                Haptics.selection()
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "checklist")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(accentInk)
+                    Text("\(done)/\(todos.count)")
+                        .font(.caption.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(Color.ink)
+                    if let current, !expanded {
+                        Text(current.content)
+                            .font(.footnote)
+                            .foregroundStyle(Color.inkSecondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    } else {
+                        Text("Задачи агента")
+                            .font(.footnote)
+                            .foregroundStyle(Color.inkSecondary)
+                    }
+                    Spacer(minLength: 6)
+                    Image(systemName: expanded ? "chevron.down" : "chevron.up")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(Color.inkTertiary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Задачи: выполнено \(done) из \(todos.count)")
+
+            if expanded {
+                ScrollView {
+                    TodoListView(todos: todos)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxHeight: 220)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background {
+            if ui.glass {
+                Color.clear.glassSurface(RoundedRectangle(cornerRadius: 17, style: .continuous), fallback: .surface)
+            } else {
+                RoundedRectangle(cornerRadius: Radius.floating).fill(Color.surface)
+                    .overlay(RoundedRectangle(cornerRadius: Radius.floating).stroke(Color.hairline, lineWidth: 1))
+            }
+        }
+        .frame(maxWidth: 760)
     }
 }
 

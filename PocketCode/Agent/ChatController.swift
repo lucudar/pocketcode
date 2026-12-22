@@ -118,6 +118,16 @@ class ChatController: ObservableObject {
         return text.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\n", with: " ")
     }
 
+    /// The agent's task list: the last successful `todowrite` in the conversation (local or opencode).
+    var todos: [AgentTodo] {
+        for m in messages.reversed() where m.role == .assistant {
+            for tool in m.toolCalls.reversed() where tool.name == "todowrite" && tool.status == .completed {
+                return AgentTodo.list(from: tool.inputJSON)
+            }
+        }
+        return []
+    }
+
     /// Every tool call of the current turn, sub-agent calls included.
     var currentTurnTools: [ToolCallInfo] {
         let start = messages.lastIndex { $0.role == .user } ?? -1
@@ -853,7 +863,7 @@ final class LocalChatModel: ChatController {
             client: client,
             resolved: resolved,
             tools: WorkspaceTools(root: project.url),
-            specs: base + [Self.taskSpec],
+            specs: base + [Self.taskSpec, AgentTodo.toolSpec],
             subSpecs: base,
             system: AgentPrompt.system(project: project, mode: mode, custom: settings.prompt(forChat: promptID)?.text ?? "",
                                        shell: host, mcpServers: mcpNames, mcpProblems: mcp.problems),
@@ -1080,6 +1090,17 @@ final class LocalChatModel: ChatController {
             let timeout = min(max(args["timeout"]?.int ?? 120, 5), 1800)
             return await executeShell(command, timeout: timeout, byAgent: true)
         }
+        if call.name == "todowrite" {
+            do {
+                let list = try AgentTodo.validate(JSONValue.parse(call.arguments))
+                let open = list.filter(\.isOpen).count
+                return ToolResult(output: AgentTodo.summary(list), isError: false,
+                                  title: open > 0 ? "\(list.count - open) из \(list.count)" : "все выполнены")
+            } catch {
+                let message = (error as? LLMError)?.message ?? error.localizedDescription
+                return ToolResult(output: "Error: \(message)", isError: true, title: nil)
+            }
+        }
         if call.name.hasPrefix("mcp__") {
             let label = mcp.entries[call.name]?.toolName ?? call.name
             guard await authorizeMCP(call, entryName: label) else {
@@ -1234,7 +1255,13 @@ final class LocalChatModel: ChatController {
         }
         if let last = messages.lastIndex(where: { $0.compactionSummary != nil }) {
             start = last + 1
-            out.append(LLMMessage(role: .user, text: AgentPrompt.summaryPreamble + messages[last].compactionSummary!))
+            var summary = AgentPrompt.summaryPreamble + messages[last].compactionSummary!
+            // Earlier todowrite calls are gone from the model's view; keep the live list in front of it.
+            let todos = self.todos
+            if todos.contains(where: \.isOpen) {
+                summary += "\n\nYour task list (todowrite) as it stands:\n" + AgentTodo.summary(todos)
+            }
+            out.append(LLMMessage(role: .user, text: summary))
             if start < messages.count, messages[start].role == .user {
                 out.append(LLMMessage(role: .assistant, text: "Понял, продолжаю с учётом этой сводки."))
             }

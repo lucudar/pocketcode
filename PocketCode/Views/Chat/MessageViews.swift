@@ -1062,7 +1062,7 @@ struct ToolCallCard: View {
                     MonoBox(text: out, fontSize: small)
                 }
             } else if name == "todowrite" || name == "todoread" {
-                TodoListView(input: tool.inputJSON)
+                TodoListView(input: tool.inputJSON, output: tool.output)
             } else if let out = tool.output, tool.status != .error {
                 MonoBox(text: out, fontSize: small)
             } else if tool.status != .error {
@@ -1312,20 +1312,31 @@ struct ShellCommandView: View {
 }
 
 struct TodoListView: View {
-    let input: JSONValue?
+    let todos: [AgentTodo]
+
+    init(todos: [AgentTodo]) {
+        self.todos = todos
+    }
+
+    /// The list from a tool card: the input of `todowrite`, or the output of `todoread`.
+    init(input: JSONValue?, output: String? = nil) {
+        var list = AgentTodo.list(from: input)
+        if list.isEmpty, let output { list = AgentTodo.list(from: JSONValue.parse(output)) }
+        self.todos = list
+    }
 
     var body: some View {
-        let todos = input?["todos"]?.array ?? []
         VStack(alignment: .leading, spacing: 6) {
             ForEach(Array(todos.enumerated()), id: \.offset) { _, todo in
-                let status = todo["status"]?.string ?? "pending"
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Image(systemName: icon(status))
-                        .foregroundStyle(status == "in_progress" ? Color.primary : Color.secondary)
-                    Text(todo["content"]?.string ?? "")
+                    Image(systemName: Self.icon(todo.status))
+                        .foregroundStyle(todo.status == .inProgress ? Color.primary : Color.secondary)
+                    Text(todo.content)
                         .font(.subheadline)
-                        .strikethrough(status == "completed")
-                        .foregroundStyle(status == "completed" ? Color.secondary : Color.primary)
+                        .fontWeight(todo.status == .inProgress ? .semibold : .regular)
+                        .strikethrough(todo.status == .completed || todo.status == .cancelled)
+                        .foregroundStyle(todo.isOpen ? Color.primary : Color.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             if todos.isEmpty {
@@ -1334,12 +1345,12 @@ struct TodoListView: View {
         }
     }
 
-    private func icon(_ status: String) -> String {
+    static func icon(_ status: AgentTodo.Status) -> String {
         switch status {
-        case "completed": return "checkmark.circle.fill"
-        case "in_progress": return "circle.dotted.circle"
-        case "cancelled": return "xmark.circle"
-        default: return "circle"
+        case .completed: return "checkmark.circle.fill"
+        case .inProgress: return "circle.dotted.circle"
+        case .cancelled: return "xmark.circle"
+        case .pending: return "circle"
         }
     }
 }

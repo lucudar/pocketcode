@@ -644,7 +644,8 @@ struct ProviderEditView: View {
             }
         }
         .onDisappear {
-            if !isNew { commit() }
+            // After "Удалить провайдера" the provider is gone; saving the draft here would add it back.
+            if !isNew && settings.providers.contains(where: { $0.id == draft.id }) { commit() }
         }
         .sheet(item: Binding(
             get: { fetched.map { FetchedModels(ids: $0) } },

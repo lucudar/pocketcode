@@ -59,8 +59,9 @@ enum JSONValue: Codable, Hashable {
     }
 
     var int: Int? {
+        // Int(_:) traps on a number outside its range, and a server can send any number.
         guard let d = double, d.isFinite else { return nil }
-        return Int(d)
+        return Int(exactly: d.rounded(.towardZero))
     }
 
     var bool: Bool? {
