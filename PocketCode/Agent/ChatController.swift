@@ -836,7 +836,7 @@ final class LocalChatModel: ChatController {
 
     // MARK: Agent loop
 
-    private struct Context {
+    struct Context {
         let client: LLMClient
         let resolved: ResolvedModel
         let tools: WorkspaceTools
@@ -930,7 +930,7 @@ final class LocalChatModel: ChatController {
         Haptics.error()
     }
 
-    private enum StepOutcome {
+    enum StepOutcome {
         case finished, failed, `continue`
         /// The step failed for a reason worth retrying; its partial reply was dropped.
         case transient(String)
@@ -938,7 +938,7 @@ final class LocalChatModel: ChatController {
         case overflow(String)
     }
 
-    private func runStep(_ ctx: Context) async -> StepOutcome {
+    func runStep(_ ctx: Context) async -> StepOutcome {
         let history = llmHistory(messages, includeThinking: true)
         var current = ChatMessage(role: .assistant, model: ctx.resolved.modelID, isStreaming: true)
         messages.append(current)
@@ -986,8 +986,8 @@ final class LocalChatModel: ChatController {
                     contextTokens = input + output
                     gotUsage = true
                     updateUsage()
-                case .finished:
-                    break
+                case .finished(let reason):
+                    current.stopReason = reason
                 }
                 let now = Date()
                 if now.timeIntervalSince(lastFlush) > 0.05 {
@@ -1024,6 +1024,15 @@ final class LocalChatModel: ChatController {
 
         if Task.isCancelled {
             messages[index].cancelPendingTools()
+            messages[index].isStreaming = false
+            return .failed
+        }
+
+        // Even a syntactically valid tool call may be only part of a cut response.
+        // Stop the entire step before executing any of its calls.
+        if LLMStopReason.isOutputLimit(current.stopReason) {
+            messages[index].error = LLMStopReason.outputLimitNote
+            messages[index].cancelPendingTools(reason: LLMStopReason.outputLimitNote)
             messages[index].isStreaming = false
             return .failed
         }
@@ -1136,6 +1145,7 @@ final class LocalChatModel: ChatController {
                 var text = ""
                 var reasoning = ""
                 var signature = ""
+                var stopReason: String?
                 var calls: [LLMToolCall] = []
                 var parser = ThinkTagParser()
                 for try await event in ctx.client.stream(system: ctx.subSystem, messages: history, tools: ctx.subSpecs, options: ctx.options) {
@@ -1154,11 +1164,19 @@ final class LocalChatModel: ChatController {
                         session.inputTokens += input
                         session.outputTokens += output
                         updateUsage()
-                    case .finished: break
+                    case .finished(let reason): stopReason = reason
                     }
                 }
                 for piece in parser.flush() {
                     if case .text(let s) = piece { text += s }
+                }
+                // A cut sub-agent report is not a successful task result. Do not
+                // execute its tool calls or feed a partial report to the parent.
+                if LLMStopReason.isOutputLimit(stopReason) {
+                    finish(call.id, in: index, with: ToolResult(
+                        output: "Error: \(LLMStopReason.outputLimitNote)", isError: true, title: nil
+                    ))
+                    return
                 }
                 history.append(LLMMessage(role: .assistant, text: text, toolCalls: calls,
                                           reasoning: reasoning.isEmpty ? nil : reasoning,
@@ -1240,7 +1258,7 @@ final class LocalChatModel: ChatController {
     /// Converts the UI transcript into provider-agnostic LLM messages, starting from the last summary.
     /// Tool outputs older than the last two user turns are trimmed to `staleLimit` characters, and
     /// every output to `outputLimit` when given, so long sessions don't fill the context with stale logs.
-    private func llmHistory(_ messages: [ChatMessage], includeThinking: Bool, outputLimit: Int? = nil) -> [LLMMessage] {
+    func llmHistory(_ messages: [ChatMessage], includeThinking: Bool, outputLimit: Int? = nil) -> [LLMMessage] {
         var out: [LLMMessage] = []
         var start = 0
         let staleLimit = 3_000
@@ -1296,7 +1314,8 @@ final class LocalChatModel: ChatController {
                 let text = m.plainText
                 var calls: [LLMToolCall] = []
                 var results: [LLMMessage] = []
-                for tool in m.toolCalls where tool.status == .completed || tool.status == .error {
+                for tool in m.toolCalls where !LLMStopReason.isOutputLimit(m.stopReason)
+                    && (tool.status == .completed || tool.status == .error) {
                     calls.append(LLMToolCall(id: tool.callID, name: tool.name, arguments: tool.input))
                     results.append(LLMMessage(
                         role: .tool,

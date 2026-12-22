@@ -44,6 +44,15 @@ enum LLMEvent {
     case finished(String?)
 }
 
+/// Provider-specific reasons for exhausting the output budget (not the context window).
+enum LLMStopReason {
+    static let outputLimitNote = "Ответ обрезан: достигнут лимит выходных токенов."
+
+    static func isOutputLimit(_ reason: String?) -> Bool {
+        reason == "max_tokens" || reason == "length"
+    }
+}
+
 struct LLMError: LocalizedError {
     let message: String
     var errorDescription: String? { message }
