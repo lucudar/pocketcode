@@ -417,6 +417,7 @@ enum SessionStore {
     }
 
     /// Moves a chat to another project, copying the attachments its messages point at.
+    /// If an attachment can't be copied the move fails and the chat stays where it was.
     static func move(_ id: String, from source: URL, to target: URL) throws {
         guard let session = load(source, id: id) else {
             throw LLMError(message: "Чат не найден")
@@ -428,8 +429,8 @@ enum SessionStore {
                 let from = AttachmentStore.url(attachment, root: source)
                 let to = AttachmentStore.url(attachment, root: target)
                 guard fm.fileExists(atPath: from.path), !fm.fileExists(atPath: to.path) else { continue }
-                try? fm.createDirectory(at: to.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try? fm.copyItem(at: from, to: to)
+                try fm.createDirectory(at: to.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try fm.copyItem(at: from, to: to)
             }
         }
         try fm.createDirectory(at: dir(target), withIntermediateDirectories: true)

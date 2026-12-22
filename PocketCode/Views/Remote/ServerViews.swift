@@ -1,7 +1,8 @@
 import SwiftUI
 
 struct ServerView: View {
-    let server: ServerConfig
+    /// The server as it was when the screen was opened.
+    private let opened: ServerConfig
     @EnvironmentObject private var settings: SettingsStore
     @EnvironmentObject private var router: Router
     @EnvironmentObject private var shell: Shell
@@ -13,6 +14,15 @@ struct ServerView: View {
     @State private var errorText: String?
     @State private var showEdit = false
     @State private var creating = false
+
+    init(server: ServerConfig) {
+        opened = server
+    }
+
+    /// The saved settings win: the screen stays open while the server is renamed or its address is changed.
+    private var server: ServerConfig {
+        settings.servers.first { $0.id == opened.id } ?? opened
+    }
 
     var body: some View {
         NavyList {
@@ -117,7 +127,8 @@ struct ServerView: View {
                 .disabled(creating)
             }
         }
-        .task { await load() }
+        // Runs again when the server is edited, so the chats come from the new address.
+        .task(id: server) { await load() }
         .refreshable { await load() }
         .sheet(isPresented: $showEdit) {
             NavigationStack {

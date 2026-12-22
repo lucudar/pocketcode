@@ -590,6 +590,15 @@ final class WorkspaceTools {
             return true
         }
         let parts = host.split(separator: ".")
+        // The resolver also reads "127.1", "0x7f.0.0.1" and "0177.0.0.1" as IP addresses. Anything that looks
+        // like one but isn't four plain decimal numbers is refused rather than guessed at.
+        let looksNumeric = !parts.isEmpty && parts.allSatisfy { part in
+            (part.first?.isNumber ?? false) && part.allSatisfy { $0.isHexDigit || $0 == "x" }
+        }
+        if looksNumeric {
+            let plain = parts.count == 4 && parts.allSatisfy { UInt8($0) != nil && ($0.count == 1 || !$0.hasPrefix("0")) }
+            if !plain { return true }
+        }
         let o = parts.compactMap { UInt8($0) }
         if parts.count == 4 && o.count == 4 {
             switch (o[0], o[1]) {
@@ -609,16 +618,35 @@ final class WorkspaceTools {
         return false
     }
 
+    /// Only the first 40 000 characters of a page reach the model, so no more than this is downloaded.
+    private static let webfetchByteLimit = 2_000_000
+
     private func webfetch(_ args: JSONValue) async throws -> ToolResult {
         let raw = args["url"]?.string ?? ""
         let url = try Self.webTarget(raw)
         var req = URLRequest(url: url)
         req.timeoutInterval = 30
         req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) PocketCode", forHTTPHeaderField: "User-Agent")
-        let (data, response) = try await URLSession.shared.data(for: req, delegate: RedirectGuard())
+        let (bytes, response) = try await URLSession.shared.bytes(for: req, delegate: RedirectGuard())
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<400).contains(status) else { throw ToolFailure("HTTP \(status)") }
-        var text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) ?? ""
+        var data = Data()
+        var truncated = false
+        for try await byte in bytes {
+            if data.count >= Self.webfetchByteLimit {
+                truncated = true
+                break
+            }
+            data.append(byte)
+        }
+        var decoded = String(data: data, encoding: .utf8)
+        if decoded == nil && truncated {
+            // The cut may have landed in the middle of a multi-byte character.
+            for drop in 1...3 where decoded == nil {
+                decoded = String(data: data.dropLast(drop), encoding: .utf8)
+            }
+        }
+        var text = decoded ?? String(data: data, encoding: .isoLatin1) ?? ""
         let contentType = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Type") ?? ""
         if contentType.contains("html") || text.lowercased().contains("<html") {
             text = Self.htmlToText(text)
