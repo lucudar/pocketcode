@@ -295,7 +295,7 @@ final class WorkspaceTools {
 
     private func write(_ args: JSONValue) throws -> ToolResult {
         let url = try resolve(try required(args, "filePath"))
-        let content = args["content"]?.string ?? ""
+        let content = try required(args, "content")
         let existed = fm.fileExists(atPath: url.path)
         guard !isDirectory(url) else { throw ToolFailure("Это папка: \(relative(url))") }
         let snap = try snapshot(url)
@@ -378,7 +378,7 @@ final class WorkspaceTools {
     private func edit(_ args: JSONValue) throws -> ToolResult {
         let url = try resolve(try required(args, "filePath"))
         let oldString = try required(args, "oldString")
-        let newString = args["newString"]?.string ?? ""
+        let newString = try required(args, "newString")
         let replaceAll = args["replaceAll"]?.bool ?? false
 
         if oldString.isEmpty {
