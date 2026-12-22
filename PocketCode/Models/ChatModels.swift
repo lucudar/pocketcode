@@ -59,6 +59,8 @@ struct FileChange: Codable, Hashable, Identifiable {
     /// Set when the file was moved here from another path.
     var movedFrom: String?
     var reverted: Bool?
+    /// Encoding of an edited text file; nil keeps old UTF-8 chat snapshots compatible.
+    var textEncoding: UInt?
 
     var isDeletion: Bool { existedBefore && !existsAfter }
     var isCreation: Bool { !existedBefore && existsAfter }
