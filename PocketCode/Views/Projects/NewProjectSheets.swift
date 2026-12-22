@@ -93,6 +93,9 @@ struct GitHubImportSheet: View {
     @State private var total = 0
     @State private var error: String?
     @State private var task: Task<Void, Never>?
+    @State private var importNotice: String?
+    @State private var showImportNotice = false
+    @State private var importedProject: Project?
 
     private var repo: GitHubImporter.Repo? { GitHubImporter.parse(input) }
 
@@ -165,10 +168,17 @@ struct GitHubImportSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Импорт", action: start)
                         .fontWeight(.semibold)
-                        .disabled(repo == nil || isImporting)
+                        .disabled(repo == nil || isImporting || importedProject != nil)
                 }
             }
-            .interactiveDismissDisabled(isImporting)
+            .interactiveDismissDisabled(isImporting || importedProject != nil)
+            .alert("Проект импортирован не полностью", isPresented: $showImportNotice) {
+                Button("Открыть проект") {
+                    if let project = importedProject { finishImport(project) }
+                }
+            } message: {
+                Text(importNotice ?? "")
+            }
         }
     }
 
@@ -185,7 +195,7 @@ struct GitHubImportSheet: View {
 
         task = Task {
             do {
-                _ = try await importer.importRepo(target, into: destination) { d, t in
+                let report = try await importer.importRepo(target, into: destination) { d, t in
                     done = d
                     total = t
                 }
@@ -193,8 +203,15 @@ struct GitHubImportSheet: View {
                 Haptics.success()
                 let project = projects.project(named: destination.lastPathComponent)
                     ?? Project(name: destination.lastPathComponent, url: destination, sessionCount: 0, modified: Date())
-                dismiss()
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { onImported(project) }
+                if let notice = report.notice {
+                    // Keep the sheet alive until the notice is acknowledged; dismissing it here
+                    // would also dismiss its alert before the user could read it.
+                    importedProject = project
+                    importNotice = notice
+                    showImportNotice = true
+                } else {
+                    finishImport(project)
+                }
             } catch {
                 try? FileManager.default.removeItem(at: destination)
                 if !Task.isCancelled {
@@ -205,4 +222,10 @@ struct GitHubImportSheet: View {
             isImporting = false
         }
     }
+
+    private func finishImport(_ project: Project) {
+        dismiss()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { onImported(project) }
+    }
+
 }
