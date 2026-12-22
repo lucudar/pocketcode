@@ -13,11 +13,13 @@ struct GitHubImporter {
         let overLimit: Int
         let failedDownloads: Int
         let truncated: Bool
+        /// The record that push and pull need could not be saved.
+        var syncRecordFailed = false
 
         var missing: Int { overLimit + failedDownloads }
 
         var notice: String? {
-            guard missing > 0 || truncated else { return nil }
+            guard missing > 0 || truncated || syncRecordFailed else { return nil }
             var lines = ["Скачано файлов: \(downloaded)."]
             if missing > 0 {
                 lines.append("Не хватает файлов: \(truncated ? "не менее " : "")\(missing).")
@@ -30,6 +32,9 @@ struct GitHubImporter {
             }
             if truncated {
                 lines.append("GitHub вернул неполный список. Точное число остальных файлов неизвестно.")
+            }
+            if syncRecordFailed {
+                lines.append("Не удалось сохранить связь с GitHub: отправка и получение изменений не будут работать.")
             }
             return lines.joined(separator: "\n")
         }
@@ -136,6 +141,7 @@ struct GitHubImporter {
 
         let owner = repo.owner, name = repo.name
         let encodedRef = commitSHA ?? Self.encodePath(ref)
+        let expected = entries
         var done = 0
         var downloaded: Set<String> = []
 
@@ -158,6 +164,8 @@ struct GitHubImporter {
                 }
                 try Task.checkCancellation()
                 guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { return nil }
+                // A damaged body must not look like the file from GitHub.
+                if let sha = expected[path]?.sha, GitBlob.sha(data) != sha { return nil }
                 let file = destination.appendingPathComponent(path)
                 try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try data.write(to: file, options: .atomic)
@@ -180,6 +188,7 @@ struct GitHubImporter {
                 }
             }
         }
+        var syncRecordFailed = false
         // Remember what was imported, so the project can later push to and pull from this branch.
         if let commitSHA {
             var synced: [String: GitHubLink.Entry] = [:]
@@ -190,9 +199,9 @@ struct GitHubImporter {
                 synced[path] = entry
             }
             let link = GitHubLink(owner: owner, repo: name, branch: ref, commit: commitSHA, files: synced, syncedAt: Date())
-            try? link.save(destination)
+            do { try link.save(destination) } catch { syncRecordFailed = true }
         }
         return Report(downloaded: downloaded.count, overLimit: files.count - limited.count,
-                      failedDownloads: limited.count - downloaded.count, truncated: truncated)
+                      failedDownloads: limited.count - downloaded.count, truncated: truncated, syncRecordFailed: syncRecordFailed)
     }
 }

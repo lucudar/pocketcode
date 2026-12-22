@@ -17,6 +17,9 @@ private struct ToolFailure: LocalizedError {
 final class WorkspaceTools {
     let root: URL
     private let fm = FileManager.default
+    /// Parallel sub-agents and chats can change the same file: each change reads, edits and writes
+    /// as one step, so none overwrites another. Shared, because every chat has its own instance.
+    private static let changeLock = NSLock()
     private let rootPath: String
 
     static let ignoredNames: Set<String> = [
@@ -126,12 +129,12 @@ final class WorkspaceTools {
             switch name {
             case "list": result = try list(args["path"]?.string)
             case "read": result = try read(args)
-            case "write": result = try write(args)
-            case "edit": result = try edit(args)
+            case "write": result = try Self.changeLock.withLock { try write(args) }
+            case "edit": result = try Self.changeLock.withLock { try edit(args) }
             case "glob": result = try glob(args)
             case "grep": result = try grep(args)
-            case "delete": result = try delete(args)
-            case "move": result = try move(args)
+            case "delete": result = try Self.changeLock.withLock { try delete(args) }
+            case "move": result = try Self.changeLock.withLock { try move(args) }
             case "webfetch": result = try await webfetch(args)
             default: throw ToolFailure("Неизвестный инструмент: \(name)")
             }

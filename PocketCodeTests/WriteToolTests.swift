@@ -99,4 +99,22 @@ final class WriteToolTests: XCTestCase {
         XCTAssertFalse(result.isError, result.output)
         XCTAssertEqual(try Data(contentsOf: url), Data())
     }
+
+    func testParallelEditsOfOneFileAreAllKept() async throws {
+        let count = 60
+        let url = root.appendingPathComponent("shared.txt")
+        try (0..<count).map { "old\($0);" }.joined(separator: "\n").write(to: url, atomically: true, encoding: .utf8)
+        let root = self.root!
+        await withTaskGroup(of: ToolResult.self) { group in
+            for i in 0..<count {
+                group.addTask {
+                    // Two chats of one project have separate instances.
+                    await WorkspaceTools(root: root).run(
+                        name: "edit", arguments: "{\"filePath\":\"shared.txt\",\"oldString\":\"old\(i);\",\"newString\":\"new\(i);\"}")
+                }
+            }
+            for await result in group { XCTAssertFalse(result.isError, result.output) }
+        }
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), (0..<count).map { "new\($0);" }.joined(separator: "\n"))
+    }
 }

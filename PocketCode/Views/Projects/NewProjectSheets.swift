@@ -199,6 +199,8 @@ struct GitHubImportSheet: View {
                     done = d
                     total = t
                 }
+                // Cancelled after the last download: clean up below instead of opening the project.
+                try Task.checkCancellation()
                 projects.reload()
                 Haptics.success()
                 let project = projects.project(named: destination.lastPathComponent)

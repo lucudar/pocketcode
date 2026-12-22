@@ -137,6 +137,31 @@ final class GitHubImportReportTests: XCTestCase {
         try assertMissingFilesCannotBecomeDeletions(0)
     }
 
+    func testDamagedBodyIsAFailedDownloadAndIsNotSaved() async throws {
+        fixture()
+        let original = ImportURLProtocol.handler!
+        ImportURLProtocol.handler = { request in
+            if request.url?.lastPathComponent == "file1.txt" { return (200, Data("damaged".utf8)) }
+            return try original(request)
+        }
+        let report = try await runImport()
+        XCTAssertEqual(report.downloaded, 1)
+        XCTAssertEqual(report.failedDownloads, 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("file1.txt").path))
+        try assertMissingFilesCannotBecomeDeletions(1)
+    }
+
+    func testUnsavedSyncRecordIsReported() async throws {
+        fixture()
+        // A file where the record's folder belongs makes saving it fail.
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try Data().write(to: root.appendingPathComponent(".pocketcode"))
+        let report = try await runImport()
+        XCTAssertEqual(report.downloaded, 2)
+        XCTAssertEqual(report.missing, 0)
+        XCTAssertTrue(try XCTUnwrap(report.notice).contains("связь с GitHub"))
+    }
+
     func testCancellationIsNotReportedAsDownloadFailure() async throws {
         fixture()
         let original = ImportURLProtocol.handler!

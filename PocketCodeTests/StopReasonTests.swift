@@ -65,7 +65,7 @@ final class StopReasonTests: XCTestCase {
             if case .failed = outcome {} else { XCTFail("Cutoff must stop the agent loop") }
             XCTAssertEqual(try String(contentsOf: target, encoding: .utf8), "original")
             XCTAssertEqual(model.messages.last?.error, note)
-            XCTAssertTrue(model.messages.last!.toolCalls.allSatisfy { $0.status == .error && $0.output == note })
+            XCTAssertTrue(model.messages.last!.toolCalls.allSatisfy { $0.status == .error && $0.output == note && $0.errorText == note })
             let history = model.llmHistory(model.messages, includeThinking: true)
             XCTAssertTrue(history.flatMap(\.toolCalls).isEmpty, "Never replay a truncated tool request")
         }
@@ -81,6 +81,7 @@ final class StopReasonTests: XCTestCase {
         let reloaded = try XCTUnwrap(SessionStore.load(root, id: session.id))
         let restored = try XCTUnwrap(reloaded.messages.last)
         XCTAssertEqual(restored.error, note)
+        XCTAssertEqual(restored.stopReason, "length")
         XCTAssertEqual(restored.plainText, "Частичный ответ")
         let history = model.llmHistory([restored], includeThinking: true)
         XCTAssertEqual(history.map(\.text), ["Частичный ответ"])
