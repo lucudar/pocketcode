@@ -836,7 +836,7 @@ final class LocalChatModel: ChatController {
 
     // MARK: Agent loop
 
-    private struct Context {
+    struct Context {
         let client: LLMClient
         let resolved: ResolvedModel
         let tools: WorkspaceTools
@@ -930,7 +930,7 @@ final class LocalChatModel: ChatController {
         Haptics.error()
     }
 
-    private enum StepOutcome {
+    enum StepOutcome {
         case finished, failed, `continue`
         /// The step failed for a reason worth retrying; its partial reply was dropped.
         case transient(String)
@@ -938,7 +938,7 @@ final class LocalChatModel: ChatController {
         case overflow(String)
     }
 
-    private func runStep(_ ctx: Context) async -> StepOutcome {
+    func runStep(_ ctx: Context) async -> StepOutcome {
         let history = llmHistory(messages, includeThinking: true)
         var current = ChatMessage(role: .assistant, model: ctx.resolved.modelID, isStreaming: true)
         messages.append(current)
@@ -1240,7 +1240,7 @@ final class LocalChatModel: ChatController {
     /// Converts the UI transcript into provider-agnostic LLM messages, starting from the last summary.
     /// Tool outputs older than the last two user turns are trimmed to `staleLimit` characters, and
     /// every output to `outputLimit` when given, so long sessions don't fill the context with stale logs.
-    private func llmHistory(_ messages: [ChatMessage], includeThinking: Bool, outputLimit: Int? = nil) -> [LLMMessage] {
+    func llmHistory(_ messages: [ChatMessage], includeThinking: Bool, outputLimit: Int? = nil) -> [LLMMessage] {
         var out: [LLMMessage] = []
         var start = 0
         let staleLimit = 3_000
