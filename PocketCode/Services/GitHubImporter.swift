@@ -9,6 +9,7 @@ struct GitHubImporter {
     }
 
     let token: String?
+    var session: URLSession = .shared
 
     static func parse(_ input: String) -> Repo? {
         var s = input.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -47,7 +48,7 @@ struct GitHubImporter {
 
     private func getJSON(_ urlString: String) async throws -> JSONValue {
         guard let url = URL(string: urlString) else { throw LLMError(message: "Некорректный адрес") }
-        let (data, response) = try await URLSession.shared.data(for: request(url))
+        let (data, response) = try await session.data(for: request(url))
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         switch status {
         case 200..<300:
@@ -117,7 +118,7 @@ struct GitHubImporter {
             /// Returns the path when the file was written.
             func download(_ path: String) async throws -> String? {
                 guard let url = URL(string: "https://raw.githubusercontent.com/\(owner)/\(name)/\(encodedRef)/\(Self.encodePath(path))") else { return nil }
-                let (data, response) = try await URLSession.shared.data(for: request(url, raw: true))
+                let (data, response) = try await session.data(for: request(url, raw: true))
                 guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { return nil }
                 let file = destination.appendingPathComponent(path)
                 try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
