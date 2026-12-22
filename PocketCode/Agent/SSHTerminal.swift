@@ -149,7 +149,12 @@ actor SSHTerminal {
     /// Plain sh, kept separate so its safety guard can be tested without an SSH server.
     static func makeScript(_ command: String, cwd: String?, marker: String) -> String {
         var script = ""
-        if let cwd { script += "cd \(Self.quote(cwd)) 2>/dev/null\n" }
+        if let cwd {
+            // Abort only this command; the marker resets cwd to the login directory
+            // so both the agent and the human terminal can explicitly cd elsewhere next.
+            let error = "Не удалось перейти в папку \(cwd). Команда не выполнена. Текущая папка сброшена на:"
+            script += "if ! cd \(Self.quote(cwd)) 2>/dev/null; then\nprintf '%s\\n' \(Self.quote(error)) \"$(pwd)\"\nprintf '\\n\(marker)%s|%s\\n' '1' \"$(pwd)\"\nexit 1\nfi\n"
+        }
         script += "{\n\(command)\n} 2>&1 </dev/null\n__pc=$?\nprintf '\\n\(marker)%s|%s\\n' \"$__pc\" \"$(pwd)\"\n"
         return script
     }
