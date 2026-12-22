@@ -8,6 +8,33 @@ struct GitHubImporter {
         let branch: String?
     }
 
+    struct Report {
+        let downloaded: Int
+        let overLimit: Int
+        let failedDownloads: Int
+        let truncated: Bool
+
+        var missing: Int { overLimit + failedDownloads }
+
+        var notice: String? {
+            guard missing > 0 || truncated else { return nil }
+            var lines = ["Скачано файлов: \(downloaded)."]
+            if missing > 0 {
+                lines.append("Не хватает файлов: \(truncated ? "не менее " : "")\(missing).")
+            }
+            if overLimit > 0 {
+                lines.append("Сверх лимита 2000 файлов: \(overLimit).")
+            }
+            if failedDownloads > 0 {
+                lines.append("Не удалось скачать (ошибка сети или ответ GitHub): \(failedDownloads).")
+            }
+            if truncated {
+                lines.append("GitHub вернул неполный список. Точное число остальных файлов неизвестно.")
+            }
+            return lines.joined(separator: "\n")
+        }
+    }
+
     let token: String?
     var session: URLSession = .shared
 
@@ -74,7 +101,7 @@ struct GitHubImporter {
         _ repo: Repo,
         into destination: URL,
         progress: @escaping @MainActor (Int, Int) -> Void
-    ) async throws -> Int {
+    ) async throws -> Report {
         var branch = repo.branch
         if branch == nil {
             let info = try await getJSON("https://api.github.com/repos/\(repo.owner)/\(repo.name)")
@@ -100,7 +127,8 @@ struct GitHubImporter {
             if let sha = entry["sha"]?.string { entries[path] = GitHubLink.Entry(sha: sha, mode: mode) }
             return path
         }
-        guard !files.isEmpty else { throw LLMError(message: "В репозитории нет текстовых файлов для импорта.") }
+        let truncated = tree["truncated"]?.bool == true
+        guard !files.isEmpty || truncated else { throw LLMError(message: "В репозитории нет текстовых файлов для импорта.") }
         let limited = Array(files.prefix(2000))
 
         try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
@@ -118,7 +146,17 @@ struct GitHubImporter {
             /// Returns the path when the file was written.
             func download(_ path: String) async throws -> String? {
                 guard let url = URL(string: "https://raw.githubusercontent.com/\(owner)/\(name)/\(encodedRef)/\(Self.encodePath(path))") else { return nil }
-                let (data, response) = try await session.data(for: request(url, raw: true))
+                try Task.checkCancellation()
+                let data: Data
+                let response: URLResponse
+                do {
+                    (data, response) = try await session.data(for: request(url, raw: true))
+                } catch {
+                    try Task.checkCancellation()
+                    if error is CancellationError || (error as? URLError)?.code == .cancelled { throw error }
+                    return nil
+                }
+                try Task.checkCancellation()
                 guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { return nil }
                 let file = destination.appendingPathComponent(path)
                 try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -154,6 +192,7 @@ struct GitHubImporter {
             let link = GitHubLink(owner: owner, repo: name, branch: ref, commit: commitSHA, files: synced, syncedAt: Date())
             try? link.save(destination)
         }
-        return done
+        return Report(downloaded: downloaded.count, overLimit: files.count - limited.count,
+                      failedDownloads: limited.count - downloaded.count, truncated: truncated)
     }
 }

@@ -48,7 +48,7 @@ final class GitHubImportReportTests: XCTestCase {
         }
     }
 
-    private func runImport() async throws -> Int {
+    private func runImport() async throws -> GitHubImporter.Report {
         try await GitHubImporter(token: nil, session: session).importRepo(
             .init(owner: "owner", name: "repo", branch: "main"), into: root, progress: { _, _ in })
     }
@@ -62,39 +62,96 @@ final class GitHubImportReportTests: XCTestCase {
 
     func testCompleteImportExcludesIntentionalSkips() async throws {
         fixture()
-        let count = try await runImport()
-        XCTAssertEqual(count, 2)
+        let report = try await runImport()
+        XCTAssertEqual(report.downloaded, 2)
+        XCTAssertNil(report.notice)
+        XCTAssertEqual(report.missing, 0)
         try assertMissingFilesCannotBecomeDeletions(2)
     }
 
     func testHTTPFailureCountsOnlyDownloadedFiles() async throws {
         fixture(failed: ["file1.txt"])
-        let count = try await runImport()
-        XCTAssertEqual(count, 1, "A failed HTTP download is not an imported file")
+        let report = try await runImport()
+        XCTAssertEqual(report.downloaded, 1, "A failed HTTP download is not an imported file")
+        XCTAssertEqual(report.failedDownloads, 1)
+        XCTAssertEqual(report.overLimit, 0)
+        XCTAssertEqual(report.missing, 1)
+        XCTAssertTrue(try XCTUnwrap(report.notice).contains("Не удалось скачать"))
         try assertMissingFilesCannotBecomeDeletions(1)
     }
 
     func testTransportFailureKeepsSuccessfulImport() async throws {
         fixture(failed: ["file1.txt"], transportFailure: true)
-        let count = try await runImport()
-        XCTAssertEqual(count, 1)
+        let report = try await runImport()
+        XCTAssertEqual(report.downloaded, 1)
+        XCTAssertEqual(report.failedDownloads, 1)
+        XCTAssertEqual(report.overLimit, 0)
+        XCTAssertEqual(report.missing, 1)
+        XCTAssertTrue(try XCTUnwrap(report.notice).contains("Не удалось скачать"))
         try assertMissingFilesCannotBecomeDeletions(1)
     }
 
     func testLimitStillImportsAtMost2000Files() async throws {
         fixture(count: 2002)
-        let count = try await runImport()
-        XCTAssertEqual(count, 2000)
+        let report = try await runImport()
+        XCTAssertEqual(report.downloaded, 2000)
         XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("file2000.txt").path))
+        XCTAssertEqual(report.overLimit, 2)
+        XCTAssertEqual(report.failedDownloads, 0)
+        XCTAssertEqual(report.missing, 2)
+        XCTAssertTrue(try XCTUnwrap(report.notice).contains("Сверх лимита 2000 файлов: 2"))
         try assertMissingFilesCannotBecomeDeletions(2000)
     }
 
     func testTruncatedTreeStillImportsAvailableFiles() async throws {
         fixture(truncated: true)
-        let count = try await runImport()
-        XCTAssertEqual(count, 2)
+        let report = try await runImport()
+        XCTAssertEqual(report.downloaded, 2)
+        XCTAssertTrue(report.truncated)
+        XCTAssertEqual(report.missing, 0)
+        XCTAssertTrue(try XCTUnwrap(report.notice).contains("Точное число остальных файлов неизвестно"))
         try assertMissingFilesCannotBecomeDeletions(2)
     }
+
+    func testCombinedReasonsDoNotDoubleCount() async throws {
+        fixture(count: 2002, truncated: true, failed: ["file1.txt"])
+        let report = try await runImport()
+        XCTAssertEqual(report.downloaded, 1999)
+        XCTAssertEqual(report.overLimit, 2)
+        XCTAssertEqual(report.failedDownloads, 1)
+        XCTAssertEqual(report.missing, 3)
+        let notice = try XCTUnwrap(report.notice)
+        XCTAssertTrue(notice.contains("Не хватает файлов: не менее 3"))
+        XCTAssertTrue(notice.contains("Сверх лимита 2000 файлов: 2"))
+        XCTAssertTrue(notice.contains("Не удалось скачать"))
+        XCTAssertTrue(notice.contains("GitHub вернул неполный список"))
+        try assertMissingFilesCannotBecomeDeletions(1999)
+    }
+
+    func testTruncatedEmptyListingStillReportsUnknownMissingCount() async throws {
+        fixture(count: 0, truncated: true)
+        let report = try await runImport()
+        XCTAssertEqual(report.downloaded, 0)
+        XCTAssertEqual(report.missing, 0)
+        XCTAssertNotNil(report.notice)
+        try assertMissingFilesCannotBecomeDeletions(0)
+    }
+
+    func testCancellationIsNotReportedAsDownloadFailure() async throws {
+        fixture()
+        let original = ImportURLProtocol.handler!
+        ImportURLProtocol.handler = { request in
+            if request.url?.host == "raw.githubusercontent.com" { throw URLError(.cancelled) }
+            return try original(request)
+        }
+        do {
+            _ = try await runImport()
+            XCTFail("Cancellation must not produce an import report")
+        } catch let error as URLError where error.code == .cancelled {
+            // The caller cleans up a cancelled import instead of opening a partial project.
+        }
+    }
+
 }
 
 private final class ImportURLProtocol: URLProtocol {
