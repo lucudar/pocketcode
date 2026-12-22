@@ -65,7 +65,7 @@ final class StopReasonTests: XCTestCase {
             if case .failed = outcome {} else { XCTFail("Cutoff must stop the agent loop") }
             XCTAssertEqual(try String(contentsOf: target, encoding: .utf8), "original")
             XCTAssertEqual(model.messages.last?.error, note)
-            XCTAssertTrue(model.messages.last!.toolCalls.allSatisfy { $0.status == .error })
+            XCTAssertTrue(model.messages.last!.toolCalls.allSatisfy { $0.status == .error && $0.output == note })
             let history = model.llmHistory(model.messages, includeThinking: true)
             XCTAssertTrue(history.flatMap(\.toolCalls).isEmpty, "Never replay a truncated tool request")
         }
@@ -77,7 +77,9 @@ final class StopReasonTests: XCTestCase {
         let data = try JSONEncoder().encode(model.messages.last!)
         let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         XCTAssertEqual(object["stopReason"] as? String, "length")
-        let restored = try JSONDecoder().decode(ChatMessage.self, from: data)
+        let session = try XCTUnwrap(SessionStore.list(root).first)
+        let reloaded = try XCTUnwrap(SessionStore.load(root, id: session.id))
+        let restored = try XCTUnwrap(reloaded.messages.last)
         XCTAssertEqual(restored.error, note)
         XCTAssertEqual(restored.plainText, "Частичный ответ")
         let history = model.llmHistory([restored], includeThinking: true)
@@ -108,6 +110,19 @@ final class StopReasonTests: XCTestCase {
             XCTAssertFalse(task.output?.contains("Неполный отчёт") == true, "Do not accept a cut report as a result")
             XCTAssertEqual(try String(contentsOf: target, encoding: .utf8), "original")
             XCTAssertTrue(task.subCalls?.isEmpty ?? true)
+        }
+    }
+
+    func testCutSubagentTextOnlyReportIsNotAccepted() async throws {
+        for reason in ["max_tokens", "length"] {
+            _ = await model.runStep(context([
+                [.toolCall(LLMToolCall(id: "task", name: "task", arguments: #"{"prompt":"Work"}"#)), .finished("tool_calls")],
+                [.text("Неполный отчёт"), .finished(reason)],
+            ]))
+            let task = try XCTUnwrap(model.messages.last?.toolCalls.first)
+            XCTAssertEqual(task.status, .error)
+            XCTAssertTrue(task.output?.contains(note) == true)
+            XCTAssertFalse(task.output?.contains("Неполный отчёт") == true)
         }
     }
 

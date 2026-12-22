@@ -986,8 +986,8 @@ final class LocalChatModel: ChatController {
                     contextTokens = input + output
                     gotUsage = true
                     updateUsage()
-                case .finished:
-                    break
+                case .finished(let reason):
+                    current.stopReason = reason
                 }
                 let now = Date()
                 if now.timeIntervalSince(lastFlush) > 0.05 {
@@ -1024,6 +1024,15 @@ final class LocalChatModel: ChatController {
 
         if Task.isCancelled {
             messages[index].cancelPendingTools()
+            messages[index].isStreaming = false
+            return .failed
+        }
+
+        // Even a syntactically valid tool call may be only part of a cut response.
+        // Stop the entire step before executing any of its calls.
+        if LLMStopReason.isOutputLimit(current.stopReason) {
+            messages[index].error = LLMStopReason.outputLimitNote
+            messages[index].cancelPendingTools(reason: LLMStopReason.outputLimitNote)
             messages[index].isStreaming = false
             return .failed
         }
@@ -1136,6 +1145,7 @@ final class LocalChatModel: ChatController {
                 var text = ""
                 var reasoning = ""
                 var signature = ""
+                var stopReason: String?
                 var calls: [LLMToolCall] = []
                 var parser = ThinkTagParser()
                 for try await event in ctx.client.stream(system: ctx.subSystem, messages: history, tools: ctx.subSpecs, options: ctx.options) {
@@ -1154,11 +1164,19 @@ final class LocalChatModel: ChatController {
                         session.inputTokens += input
                         session.outputTokens += output
                         updateUsage()
-                    case .finished: break
+                    case .finished(let reason): stopReason = reason
                     }
                 }
                 for piece in parser.flush() {
                     if case .text(let s) = piece { text += s }
+                }
+                // A cut sub-agent report is not a successful task result. Do not
+                // execute its tool calls or feed a partial report to the parent.
+                if LLMStopReason.isOutputLimit(stopReason) {
+                    finish(call.id, in: index, with: ToolResult(
+                        output: "Error: \(LLMStopReason.outputLimitNote)", isError: true, title: nil
+                    ))
+                    return
                 }
                 history.append(LLMMessage(role: .assistant, text: text, toolCalls: calls,
                                           reasoning: reasoning.isEmpty ? nil : reasoning,
@@ -1296,7 +1314,8 @@ final class LocalChatModel: ChatController {
                 let text = m.plainText
                 var calls: [LLMToolCall] = []
                 var results: [LLMMessage] = []
-                for tool in m.toolCalls where tool.status == .completed || tool.status == .error {
+                for tool in m.toolCalls where !LLMStopReason.isOutputLimit(m.stopReason)
+                    && (tool.status == .completed || tool.status == .error) {
                     calls.append(LLMToolCall(id: tool.callID, name: tool.name, arguments: tool.input))
                     results.append(LLMMessage(
                         role: .tool,

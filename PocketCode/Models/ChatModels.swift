@@ -124,6 +124,8 @@ struct ChatMessage: Codable, Identifiable, Hashable {
     var branchPosition: Int?
     /// Context size reported for this reply (remote sessions).
     var usageTokens: Int?
+    /// Local provider metadata; never part of the assistant's reply text.
+    var stopReason: String?
 
     var versionCount: Int { (branches?.count ?? 0) + 1 }
     var versionIndex: Int { min(branchPosition ?? (branches?.count ?? 0), branches?.count ?? 0) }
@@ -212,12 +214,12 @@ struct ChatMessage: Codable, Identifiable, Hashable {
     }
 
     /// Marks unfinished tool calls as cancelled.
-    mutating func cancelPendingTools() {
+    mutating func cancelPendingTools(reason: String? = nil) {
         for i in parts.indices {
             if case .tool(var info) = parts[i].kind, info.status == .pending || info.status == .running {
                 info.status = .error
-                info.errorText = "Отменено"
-                info.output = "Отменено пользователем"
+                info.errorText = reason ?? "Отменено"
+                info.output = reason ?? "Отменено пользователем"
                 parts[i].kind = .tool(info)
             }
         }
@@ -419,5 +421,6 @@ extension ChatMessage {
         branches = (try? c.decodeIfPresent([[ChatMessage]].self, forKey: .branches)) ?? nil
         branchPosition = (try? c.decodeIfPresent(Int.self, forKey: .branchPosition)) ?? nil
         usageTokens = (try? c.decodeIfPresent(Int.self, forKey: .usageTokens)) ?? nil
+        stopReason = (try? c.decodeIfPresent(String.self, forKey: .stopReason)) ?? nil
     }
 }
