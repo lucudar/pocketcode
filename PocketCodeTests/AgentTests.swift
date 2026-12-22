@@ -148,4 +148,15 @@ final class WorkspaceToolsTests: XCTestCase {
         XCTAssertThrowsError(try WorkspaceTools.webTarget("file:///etc/passwd"))
         XCTAssertNoThrow(try WorkspaceTools.webTarget("https://example.com/a"))
     }
+
+    func testShortAndNonDecimalAddressesArePrivate() {
+        // The resolver reads all of these as IP addresses, most of them as 127.0.0.1.
+        for host in ["127.1", "10.1", "0x7f.0.0.1", "0177.0.0.1", "127.0.0.01", "1.2.3.4.5", "300.1.1.1"] {
+            XCTAssertTrue(WorkspaceTools.isPrivateHost(host), host)
+        }
+        for host in ["1.1.1.1", "1e100.net", "3.14.example.com", "0x.dev"] {
+            XCTAssertFalse(WorkspaceTools.isPrivateHost(host), host)
+        }
+        XCTAssertThrowsError(try WorkspaceTools.webTarget("http://127.1:8080/admin"))
+    }
 }
