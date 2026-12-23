@@ -269,6 +269,7 @@ struct SidebarView: View {
     @State private var query = ""
     @State private var messageMatches: [String: String] = [:]
     @State private var searchingMessages = false
+    @State private var unreadableSearchChats = 0
     @State private var completedMessageQuery = ""
 
     private var messageSearchKey: String {
@@ -626,6 +627,11 @@ struct SidebarView: View {
         }
         sectionHeader("Чаты")
         if searchingMessages { ProgressView("Поиск в сообщениях…").font(.caption).padding(12) }
+        if unreadableSearchChats > 0 {
+            Label("Не удалось прочитать чаты: \(unreadableSearchChats). Поиск может быть неполным.",
+                  systemImage: "exclamationmark.triangle")
+                .font(.caption).foregroundStyle(Color.inkSecondary).padding(12)
+        }
         if filtered.isEmpty && !searchingMessages { emptyHint("Ничего не найдено") }
         ForEach(filtered) { chat in
             VStack(alignment: .leading, spacing: 0) {
@@ -646,27 +652,26 @@ struct SidebarView: View {
     private func searchMessages() async {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         messageMatches = [:]
+        unreadableSearchChats = 0
         completedMessageQuery = ""
         guard !q.isEmpty else { searchingMessages = false; return }
         searchingMessages = true
         do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
-        let chats = shell.recents
-        let worker = Task.detached(priority: .userInitiated) { () -> [String: String] in
-            var found: [String: String] = [:]
-            for chat in chats {
-                if Task.isCancelled { break }
-                guard let session = SessionStore.load(chat.project.url, id: chat.sessionID),
-                      let snippet = ChatMessageSearch.snippet(in: session.messages, query: q) else { continue }
-                found[chat.id] = snippet
-            }
-            return found
+        let entries = shell.recents.map {
+            ChatSearchIndex.Entry(id: $0.id, project: $0.project.url, sessionID: $0.sessionID)
         }
-        let found = await withTaskCancellationHandler {
-            await worker.value
-        } onCancel: { worker.cancel() }
-        guard !Task.isCancelled else { return }
-        messageMatches = found
-        completedMessageQuery = q
+        let worker = Task.detached(priority: .userInitiated) {
+            try await ChatSearchIndex.shared.search(entries, query: q)
+        }
+        do {
+            let result = try await withTaskCancellationHandler {
+                try await worker.value
+            } onCancel: { worker.cancel() }
+            guard !Task.isCancelled else { return }
+            messageMatches = result.matches
+            unreadableSearchChats = result.unreadable
+            completedMessageQuery = q
+        } catch { guard !Task.isCancelled else { return } }
         searchingMessages = false
     }
 

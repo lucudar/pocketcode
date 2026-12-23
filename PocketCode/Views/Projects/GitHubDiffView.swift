@@ -25,8 +25,8 @@ struct GitHubDiffView: View {
                         Text("−\(stats.removed)").foregroundStyle(Color.statusDanger)
                     }
                     .font(.subheadline.monospaced().weight(.semibold))
-                    if stats.added == 0 && stats.removed == 0 {
-                        Text("Текст совпадает. Изменение байтов может быть связано с кодировкой.")
+                    if stats.added == 0 && stats.removed == 0 && !lines.contains(where: { $0.text.hasPrefix("↵ ") }) {
+                        Text("Текст совпадает. Изменение байтов может быть связано с кодировкой или концами строк.")
                             .font(.footnote).foregroundStyle(Color.inkSecondary)
                     }
                     DiffView(lines: GitHubDiffContent.compact(lines), maxLines: 600)
@@ -62,22 +62,20 @@ struct GitHubDiffView: View {
             #endif
             let root = project.url
             let path = change.path
-            let deleted = change.kind == .deleted
+            try GitHubDiffContent.validatePath(path)
+            // Re-read presence at open time: a stale row must not decide which side exists.
+            let exists = FileManager.default.fileExists(atPath: root.appendingPathComponent(path).path)
+            let deleted = !exists
             let local = try await Task.detached(priority: .userInitiated) {
                 if deleted { return Data() }
                 return try GitHubDiffContent.localData(root: root, path: path)
             }.value
             var old = Data()
-            if change.kind != .added {
+            if link.files[path] != nil {
                 guard let sha = link.files[path]?.sha else {
                     throw TextFile.Failure("Нет исходного файла в последнем синхронизированном коммите.")
                 }
-                let blob = try await GitHubAPI(token: token).json("GET", "/repos/\(link.owner)/\(link.repo)/git/blobs/\(sha)")
-                guard let content = blob["content"]?.string,
-                      let data = Data(base64Encoded: content, options: .ignoreUnknownCharacters) else {
-                    throw TextFile.Failure("GitHub не вернул содержимое файла.")
-                }
-                old = data
+                old = try await GitHubDiffContent.remoteData(link: link, sha: sha, token: token)
             }
             let before = old
             let result = try await Task.detached(priority: .userInitiated) {

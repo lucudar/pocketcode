@@ -12,6 +12,7 @@ struct GitHubSyncView: View {
     @State private var link: GitHubLink?
     @State private var changes: [SyncPlanner.Change] = []
     @State private var scanning = false
+    @State private var scanGeneration = 0
     @State private var busy: String?
     @State private var errorText: String?
     @State private var notice: String?
@@ -98,6 +99,8 @@ struct GitHubSyncView: View {
         }
         .confirmationDialog("Отвязать проект от GitHub?", isPresented: $confirmUnlink, titleVisibility: .visible) {
             Button("Отвязать", role: .destructive) {
+                scanGeneration += 1
+                scanning = false
                 GitHubLink.remove(live.url)
                 link = nil
                 changes = []
@@ -288,6 +291,8 @@ struct GitHubSyncView: View {
     // MARK: Actions
 
     private func reload() {
+        scanGeneration += 1
+        let generation = scanGeneration
         link = GitHubLink.load(live.url)
         guard let current = link else { return }
         scanning = true
@@ -295,6 +300,7 @@ struct GitHubSyncView: View {
         Task.detached(priority: .userInitiated) {
             let status = sync.status(current)
             await MainActor.run {
+                guard generation == scanGeneration else { return }
                 changes = status.changes
                 scanning = false
             }
