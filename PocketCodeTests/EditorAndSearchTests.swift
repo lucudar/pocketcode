@@ -59,6 +59,11 @@ final class EditorAndSearchTests: XCTestCase {
         XCTAssertEqual(TextSearch.ranges(in: "aaaa", query: "aa").count, 2)
     }
 
+    func testFindCapsVeryFrequentMatches() {
+        XCTAssertEqual(TextSearch.ranges(in: String(repeating: "a", count: 20_000), query: "a").count,
+                       TextSearch.matchLimit)
+    }
+
     func testFindNavigationWrapsBothWaysAndHandlesEmpty() {
         XCTAssertEqual(TextSearch.nextIndex(2, count: 3), 0)
         XCTAssertEqual(TextSearch.nextIndex(0, count: 3, backwards: true), 2)
@@ -104,12 +109,25 @@ final class GitHubDiffPreviewTests: XCTestCase {
     func testAddedDeletedAndModifiedDiffs() throws {
         let added = try GitHubDiffContent.lines(old: Data(), new: Data("new".utf8))
         XCTAssertTrue(added.contains { $0.kind == .added && $0.text == "new" })
+        XCTAssertEqual(DiffLine.stats(added).removed, 0)
         let deleted = try GitHubDiffContent.lines(old: Data("old".utf8), new: Data())
         XCTAssertTrue(deleted.contains { $0.kind == .removed && $0.text == "old" })
+        XCTAssertEqual(DiffLine.stats(deleted).added, 0)
         let modified = try GitHubDiffContent.lines(old: Data("a\nb".utf8), new: Data("a\nc".utf8))
         XCTAssertTrue(modified.contains { $0.kind == .context && $0.text == "a" })
         XCTAssertTrue(modified.contains { $0.kind == .removed && $0.text == "b" })
         XCTAssertTrue(modified.contains { $0.kind == .added && $0.text == "c" })
+    }
+
+    func testDistantChangesRemainVisibleAndContextIsCompacted() throws {
+        let lines = (0..<1200).map { DiffLine(kind: .context, text: "line \($0)") }
+            + [DiffLine(kind: .removed, text: "old"), DiffLine(kind: .added, text: "new")]
+        let compact = GitHubDiffContent.compact(lines)
+        XCTAssertLessThan(compact.count, 10)
+        XCTAssertTrue(compact.contains { $0.kind == .removed && $0.text == "old" })
+        XCTAssertTrue(compact.contains { $0.kind == .added && $0.text == "new" })
+        XCTAssertTrue(compact.contains { $0.text.contains("строк без изменений") })
+        XCTAssertEqual(GitHubDiffContent.compact([]).count, 0)
     }
 
     func testPreviewRejectsBinaryAndLargeFiles() {
@@ -138,3 +156,28 @@ final class GitHubDiffPreviewTests: XCTestCase {
         XCTAssertEqual(try GitHubDiffContent.localData(root: root, path: "safe.txt"), Data("safe".utf8))
     }
 }
+
+#if canImport(UIKit)
+import UIKit
+import SwiftUI
+
+final class EditorCaretTests: XCTestCase {
+    func testEditsPreserveCaretUntilExplicitFindNavigation() async {
+        await MainActor.run {
+            let view = UITextView()
+            view.text = "alpha beta alpha"
+            let editor = SearchableCodeEditor(text: .constant(view.text), fontSize: 14, editable: true,
+                                              match: NSRange(location: 11, length: 5), navigationToken: 1)
+            let coordinator = editor.makeCoordinator()
+            coordinator.revealMatch(NSRange(location: 11, length: 5), in: view, navigationToken: 1)
+            XCTAssertEqual(view.selectedRange, NSRange(location: 11, length: 5))
+            view.text = "alpha beta alpha!"
+            view.selectedRange = NSRange(location: 17, length: 0)
+            coordinator.revealMatch(NSRange(location: 0, length: 5), in: view, navigationToken: 1)
+            XCTAssertEqual(view.selectedRange, NSRange(location: 17, length: 0))
+            coordinator.revealMatch(NSRange(location: 0, length: 5), in: view, navigationToken: 2)
+            XCTAssertEqual(view.selectedRange, NSRange(location: 0, length: 5))
+        }
+    }
+}
+#endif

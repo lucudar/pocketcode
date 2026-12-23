@@ -228,7 +228,8 @@ struct FileEditorView: View {
     @State private var finding = false
     @State private var findQuery = ""
     @State private var matchIndex = 0
-    private var matches: [NSRange] { TextSearch.ranges(in: text, query: findQuery) }
+    @State private var navigationToken = 0
+    @State private var matches: [NSRange] = []
 
     private var dirty: Bool { text != original }
 
@@ -242,7 +243,8 @@ struct FileEditorView: View {
                 VStack(spacing: 0) {
                     findBar
                     SearchableCodeEditor(text: $text, fontSize: CGFloat(settings.codeFontSize),
-                                         editable: editing, match: matches.indices.contains(matchIndex) ? matches[matchIndex] : nil)
+                                         editable: editing, match: matches.indices.contains(matchIndex) ? matches[matchIndex] : nil,
+                                         navigationToken: navigationToken)
                         .background(Color.codeBackground)
                 }
             } else if editing {
@@ -298,8 +300,8 @@ struct FileEditorView: View {
             }
         }
         .task { load() }
-        .onChange(of: findQuery) { _, _ in matchIndex = 0 }
-        .onChange(of: text) { _, _ in matchIndex = 0 }
+        .onChange(of: findQuery) { _, _ in updateMatches(reset: true) }
+        .onChange(of: text) { _, _ in updateMatches() }
         .alert("Не удалось сохранить", isPresented: Binding(get: { saveError != nil }, set: { if !$0 { saveError = nil } })) {
             Button("ОК", role: .cancel) { saveError = nil }
         } message: { Text(saveError ?? "") }
@@ -312,7 +314,7 @@ struct FileEditorView: View {
                 .autocorrectionDisabled()
                 .submitLabel(.search)
                 .onSubmit { moveMatch() }
-            Text(matches.isEmpty ? "0/0" : "\(matchIndex + 1)/\(matches.count)")
+            Text(matches.isEmpty ? "0/0" : "\(matchIndex + 1)/\(matches.count)\(matches.count == TextSearch.matchLimit ? "+" : "")")
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(Color.inkSecondary)
                 .accessibilityLabel("Совпадение \(matches.isEmpty ? 0 : matchIndex + 1) из \(matches.count)")
@@ -329,8 +331,20 @@ struct FileEditorView: View {
         .background(Color.subtleFill)
     }
 
+    private func updateMatches(reset: Bool = false) {
+        matches = TextSearch.ranges(in: text, query: findQuery)
+        if reset {
+            matchIndex = 0
+            navigationToken += 1
+        } else {
+            // Typing updates highlights, not the caret or viewport.
+            matchIndex = min(matchIndex, max(0, matches.count - 1))
+        }
+    }
+
     private func moveMatch(backwards: Bool = false) {
         matchIndex = TextSearch.nextIndex(matchIndex, count: matches.count, backwards: backwards)
+        navigationToken += 1
     }
 
     private func load() {

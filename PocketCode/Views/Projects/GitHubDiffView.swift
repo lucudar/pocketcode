@@ -25,7 +25,11 @@ struct GitHubDiffView: View {
                         Text("−\(stats.removed)").foregroundStyle(Color.statusDanger)
                     }
                     .font(.subheadline.monospaced().weight(.semibold))
-                    DiffView(lines: lines, maxLines: 600)
+                    if stats.added == 0 && stats.removed == 0 {
+                        Text("Текст совпадает. Изменение байтов может быть связано с кодировкой.")
+                            .font(.footnote).foregroundStyle(Color.inkSecondary)
+                    }
+                    DiffView(lines: GitHubDiffContent.compact(lines), maxLines: 600)
                     Text("Снимок на момент открытия. Перед отправкой обновите список, если файл менялся.")
                         .font(.footnote).foregroundStyle(Color.inkTertiary)
                 } else if let problem {
