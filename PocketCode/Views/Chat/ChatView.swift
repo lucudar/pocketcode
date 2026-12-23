@@ -686,7 +686,7 @@ struct ChatGreeting: View {
                 .foregroundStyle(Color.ink)
             Text(subtitle)
                 .font(.system(.footnote, design: .monospaced))
-                .foregroundStyle(Color.inkTertiary)
+                .foregroundStyle(Color.inkSecondary)
                 .lineLimit(2)
             if needsSetup {
                 Button(action: onSetup) {
@@ -792,6 +792,8 @@ struct SuggestionChips: View {
             .padding(.horizontal, 4)
             .padding(.vertical, 2)
         }
+        // The glass chips cast a soft shadow; clipped to the scroll view it showed as a grey band.
+        .scrollClipDisabled()
         .frame(maxWidth: 760)
     }
 }

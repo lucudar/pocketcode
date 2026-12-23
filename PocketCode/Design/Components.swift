@@ -80,16 +80,17 @@ struct BrailleSpinner: View {
     }
 }
 
-/// The small brand square that marks live work.
+/// The small brand square that marks live work. Drawn in the brand ink: the fill blue is too dark
+/// to read as a 5-10 pt mark on the navy canvas.
 struct BrandPixel: View {
     var size: CGFloat = 6
     var pulsing: Bool = true
-    @Environment(\.accent) private var accent
+    @Environment(\.accentInk) private var accentInk
     @State private var dim = false
 
     var body: some View {
         Rectangle()
-            .fill(accent)
+            .fill(accentInk)
             .frame(width: size, height: size)
             .opacity(pulsing && dim ? 0.35 : 1)
             .onAppear {
@@ -159,7 +160,8 @@ struct ShareItem: Identifiable {
     let url: URL
 }
 
-/// Big call-to-action tile used in project/server headers.
+/// Big call-to-action tile used in project/server headers. Flat even with Liquid Glass on: the
+/// tiles sit in the content, and a glass shadow there was clipped by the list cell into a grey band.
 struct ActionTile: View {
     let icon: String
     let title: String
@@ -168,7 +170,6 @@ struct ActionTile: View {
     let action: () -> Void
     @Environment(\.accent) private var accent
     @Environment(\.onAccent) private var onAccent
-    @Environment(\.ui) private var ui
 
     var body: some View {
         Button {
@@ -185,16 +186,30 @@ struct ActionTile: View {
             .frame(maxWidth: .infinity)
             .padding(.vertical, 14)
             .foregroundStyle(prominent ? onAccent : Color.ink)
+            .background(prominent ? accent : Color.subtleFill, in: RoundedRectangle(cornerRadius: Radius.panel, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(PressableStyle())
-        .glassSurface(
-            RoundedRectangle(cornerRadius: ui.glassActive ? 18 : Radius.panel, style: .continuous),
-            tint: prominent ? accent : nil,
-            interactive: true,
-            fallback: prominent ? accent : Color.subtleFill,
-            stroke: false
-        )
+    }
+}
+
+/// A screen whose display header already shows its name: the bar stays empty until the header
+/// scrolls away, then shows the name, so the title is never on screen twice.
+extension View {
+    func headerTitle(_ title: String, headerVisible: Bool) -> some View {
+        navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .principal) {
+                    Text(title)
+                        .font(.headline)
+                        .foregroundStyle(Color.ink)
+                        .lineLimit(1)
+                        .opacity(headerVisible ? 0 : 1)
+                        .animation(.easeOut(duration: 0.15), value: headerVisible)
+                        .accessibilityHidden(headerVisible)
+                }
+            }
     }
 }
 

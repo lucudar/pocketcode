@@ -892,7 +892,7 @@ private struct RecentRow: View {
     var running: Bool = false
     var nested: Bool = true
     let action: () -> Void
-    @Environment(\.accent) private var accent
+    @Environment(\.accentInk) private var accentInk
 
     var body: some View {
         Button(action: action) {
@@ -917,7 +917,7 @@ private struct RecentRow: View {
                     BrailleSpinner(size: 11)
                 } else if selected {
                     Rectangle()
-                        .fill(accent)
+                        .fill(accentInk)
                         .frame(width: 5, height: 5)
                 } else {
                     Text(Fmt.short(chat.updatedAt))

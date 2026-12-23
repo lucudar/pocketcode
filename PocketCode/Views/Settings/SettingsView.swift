@@ -13,15 +13,19 @@ struct SettingsView: View {
 
     var body: some View {
             NavyForm {
-                Section {
+                Section("Модель") {
                     Button { showModelPicker = true } label: {
                         HStack {
-                            Label("Модель по умолчанию", systemImage: "cpu")
+                            Label("По умолчанию", systemImage: "cpu")
                                 .foregroundStyle(.primary)
-                            Spacer()
-                            Text(defaultModelLabel)
-                                .foregroundStyle(.secondary)
                                 .lineLimit(1)
+                                .layoutPriority(1)
+                            Spacer(minLength: 8)
+                            Text(defaultModelLabel)
+                                .font(.subheadline.monospaced())
+                                .foregroundStyle(Color.inkSecondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
                         }
                     }
                 }
@@ -275,9 +279,8 @@ struct ProviderRow: View {
             }
             Spacer()
             if !hasKey {
-                Image(systemName: "key.slash")
-                    .foregroundStyle(.secondary)
-                    .font(.footnote)
+                StatusChip(text: "Нет ключа", tint: .statusPending)
+                    .accessibilityLabel("Ключ API не задан")
             }
         }
     }

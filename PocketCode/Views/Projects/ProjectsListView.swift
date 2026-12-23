@@ -19,6 +19,7 @@ struct ProjectsListView: View {
     @State private var projectToRename: Project?
     @State private var renameText = ""
     @State private var alertMessage: String?
+    @State private var headerVisible = true
 
     private var filtered: [Project] {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
@@ -59,7 +60,19 @@ struct ProjectsListView: View {
                     .padding(.vertical, 40)
                 }
                 .listRowBackground(Color.clear)
+                .onAppear { headerVisible = true }
+                .onDisappear { headerVisible = false }
             } else {
+                Section {
+                    Text("Проекты")
+                        .displayTitle(40)
+                        .foregroundStyle(Color.ink)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .onAppear { headerVisible = true }
+                        .onDisappear { headerVisible = false }
+                }
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
                 if !pinned.isEmpty {
                     Section("Закреплённые") {
                         ForEach(pinned) { project in row(project) }
@@ -78,8 +91,7 @@ struct ProjectsListView: View {
         }
         .listStyle(.insetGrouped)
         .warmBackground()
-        .navigationTitle("Проекты")
-        .navigationBarTitleDisplayMode(.large)
+        .headerTitle("Проекты", headerVisible: headerVisible)
         .navBarBackground()
         .searchable(text: $query, prompt: "Поиск проектов")
         .toolbar {

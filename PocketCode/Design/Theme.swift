@@ -166,7 +166,8 @@ extension Color {
     /// Primary ink: navy (or near-black) on light, off-white on dark.
     static let ink = inkAlpha(light: 1, dark: 1)
     static let inkSecondary = inkAlpha(light: 0.72, dark: 0.70)
-    static let inkTertiary = inkAlpha(light: 0.56, dark: 0.50)
+    /// Times, captions, hints: kept at 4.5:1 or more on every canvas (see ContrastTests).
+    static let inkTertiary = inkAlpha(light: 0.62, dark: 0.58)
 
     /// The high-contrast call to action (send/stop): ink 90% with the card color as its glyph.
     static let mono = inkAlpha(light: 0.92, dark: 0.92)
