@@ -20,6 +20,7 @@ struct ProjectView: View {
     @State private var confirmClear = false
     @State private var confirmDelete = false
     @State private var githubLink: GitHubLink?
+    @State private var headerVisible = true
 
     private var live: Project { projects.current(project) }
 
@@ -73,6 +74,8 @@ struct ProjectView: View {
                     }
                 }
                 .padding(.vertical, 6)
+                .onAppear { headerVisible = true }
+                .onDisappear { headerVisible = false }
             }
             .listRowBackground(Color.clear)
             .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
@@ -137,8 +140,7 @@ struct ProjectView: View {
         }
         .listStyle(.insetGrouped)
         .warmBackground()
-        .navigationTitle(live.name)
-        .navigationBarTitleDisplayMode(.inline)
+        .headerTitle(live.name, headerVisible: headerVisible)
         .navBarBackground()
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Поиск по чатам")
         .toolbar {
@@ -706,7 +708,7 @@ struct SessionRow: View {
     /// The chat that is open on the main screen.
     var current: Bool = false
     var broken: Bool = false
-    @Environment(\.accent) private var accent
+    @Environment(\.accentInk) private var accentInk
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
@@ -726,7 +728,7 @@ struct SessionRow: View {
                 } else if current {
                     Text("открыт")
                         .font(.caption2.weight(.semibold))
-                        .foregroundStyle(accent)
+                        .foregroundStyle(accentInk)
                 } else {
                     Text(Fmt.relative(date))
                         .font(.caption)

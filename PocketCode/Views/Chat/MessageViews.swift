@@ -94,6 +94,7 @@ struct TurnView: View {
 struct UserBubbleBackground: ViewModifier {
     @Environment(\.ui) private var ui
     @Environment(\.accent) private var accent
+    @Environment(\.accentInk) private var accentInk
     @Environment(\.onAccent) private var onAccent
 
     func body(content: Content) -> some View {
@@ -115,7 +116,7 @@ struct UserBubbleBackground: ViewModifier {
             content
                 .foregroundStyle(Color.inkSecondary)
                 .overlay(alignment: .trailing) {
-                    Rectangle().fill(accent).frame(width: 2)
+                    Rectangle().fill(accentInk).frame(width: 2)
                 }
         }
     }
