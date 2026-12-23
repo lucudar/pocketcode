@@ -50,8 +50,9 @@ enum ChatActions {
         }
         let wasCurrent = isCurrent(id, in: source, shell: shell)
         ChatControllerCache.shared.existing(chatKey)?.saveNow()
-        ChatControllerCache.shared.discard(chatKey)
         try SessionStore.move(id, from: source.url, to: target.url)
+        // A failed move must leave the live controller attached to its source session.
+        ChatControllerCache.shared.discard(chatKey)
         if wasCurrent { shell.replace(with: .local(target, id)) }
         Haptics.success()
     }

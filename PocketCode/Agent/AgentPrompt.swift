@@ -136,7 +136,7 @@ enum AgentPrompt {
         for name in ["AGENTS.md", "CLAUDE.md", ".cursorrules"] {
             // resolve() refuses symlinks that point outside the project.
             guard let url = try? tools.resolve(name) else { continue }
-            if let rules = try? String(contentsOf: url, encoding: .utf8), !rules.isEmpty {
+            if let rules = try? TextFile.decode(Data(contentsOf: url)).text, !rules.isEmpty {
                 s += "\n\nThe project keeps notes for agents in \(name); follow them:\n\(rules.prefix(20_000))"
                 break
             }

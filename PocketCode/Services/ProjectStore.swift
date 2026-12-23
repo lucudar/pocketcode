@@ -417,22 +417,41 @@ enum SessionStore {
     }
 
     /// Moves a chat to another project, copying the attachments its messages point at.
-    /// If an attachment can't be copied the move fails and the chat stays where it was.
+    /// Missing source files are skipped; a failed copy of an existing file keeps the chat in place.
     static func move(_ id: String, from source: URL, to target: URL) throws {
         guard let session = load(source, id: id) else {
             throw LLMError(message: "Чат не найден")
         }
         let fm = FileManager.default
-        for message in session.messages {
-            for part in message.parts {
-                guard case .attachment(let attachment) = part.kind else { continue }
-                let from = AttachmentStore.url(attachment, root: source)
-                let to = AttachmentStore.url(attachment, root: target)
-                guard fm.fileExists(atPath: from.path), !fm.fileExists(atPath: to.path) else { continue }
-                try fm.createDirectory(at: to.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try fm.copyItem(at: from, to: to)
+        guard !fm.fileExists(atPath: file(target, id).path) else {
+            throw LLMError(message: "В проекте уже есть чат с таким идентификатором. Исходный чат не перемещён.")
+        }
+        func copyAttachments(in messages: [ChatMessage]) throws {
+            for message in messages {
+                for part in message.parts {
+                    guard case .attachment(let attachment) = part.kind else { continue }
+                    let from = AttachmentStore.url(attachment, root: source)
+                    let to = AttachmentStore.url(attachment, root: target)
+                    // An already missing file cannot be recovered by keeping the chat here.
+                    // Skip it before comparing with a destination file that happens to share its path.
+                    guard fm.fileExists(atPath: from.path) else { continue }
+                    if fm.fileExists(atPath: to.path) {
+                        guard fm.contentsEqual(atPath: from.path, andPath: to.path) else {
+                            throw LLMError(message: "В проекте уже есть другое вложение по пути \(attachment.path). Исходный чат не перемещён.")
+                        }
+                    } else {
+                        try fm.createDirectory(at: to.deletingLastPathComponent(), withIntermediateDirectories: true)
+                        // Read/copy errors for existing attachments must still abort the move.
+                        try fm.copyItem(at: from, to: to)
+                    }
+                }
+                // Earlier message versions are part of the saved chat too.
+                for branch in message.branches ?? [] {
+                    try copyAttachments(in: branch)
+                }
             }
         }
+        try copyAttachments(in: session.messages)
         try fm.createDirectory(at: dir(target), withIntermediateDirectories: true)
         let data = try JSONEncoder().encode(session)
         try data.write(to: file(target, id), options: .atomic)
