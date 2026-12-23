@@ -4,25 +4,32 @@ import UIKit
 
 // MARK: - The main typeface
 
-/// The app's own text face. Everything that used to be SF Pro (chat text, lists, buttons, forms,
-/// navigation titles) is set in it; the condensed display titles and code stay in the system faces.
+/// The app's type pair, after Hermes: Golos Text for everything that used to be SF Pro (chat text,
+/// lists, buttons, forms, navigation titles), Oswald Light for the display titles. Code stays SF Mono.
+/// As in Hermes, ordinary text is set one step heavier (Medium) so it holds up on the dark canvas.
 ///
 /// How it reaches every screen without touching the views: the `Font` extension below declares
 /// `.body`, `.footnote`, … and `.system(size:weight:design:)` again in this module. Swift prefers a
 /// module's own declarations over the identical ones it imports, so every `.font(.body)` in the app
 /// resolves here. Monospaced, rounded and serif requests still get the system faces.
 ///
-/// To swap the family: put its static faces (`<Family>-Regular/Medium/SemiBold/Bold.ttf`) and
-/// licence (`<Family>-OFL.txt`) into `Resources/Fonts` and change `family`. Nothing else names the font.
+/// To swap a family: put its static faces (`<Family>-Regular/Medium/SemiBold/Bold.ttf`, or
+/// `<Family>-Light.ttf` for the display face) and licence (`<Family>-OFL.txt`) into `Resources/Fonts`
+/// and change `family` / `displayFamily`. Nothing else names the fonts.
 enum AppTypeface {
     /// PostScript prefix of the faces (Golos Text). Files are named the same way.
     static let family = "GolosText"
+    /// The display face: H1s, panel titles, the wordmark and the letter tiles.
+    static let displayFamily = "Oswald"
+    /// Oswald is taller and wider than SF Compressed at the same size; this keeps cap height and
+    /// line length close to the titles' old space.
+    static let displayScale: CGFloat = 0.86
 
     /// Registers the bundled faces and styles the UIKit bars. Call once at launch, before any view.
     /// If a file is missing, `Font.custom` falls back to the system face, so text never disappears.
     static func install() {
         let urls = ["ttf", "otf"].flatMap { Bundle.main.urls(forResourcesWithExtension: $0, subdirectory: nil) ?? [] }
-        for url in urls where url.lastPathComponent.hasPrefix(family + "-") {
+        for url in urls where [family, displayFamily].contains(where: { url.lastPathComponent.hasPrefix($0 + "-") }) {
             CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
         }
         styleUIKit()
@@ -30,13 +37,14 @@ enum AppTypeface {
 
     static var isAvailable: Bool { UIFont(name: faceName(.regular), size: 12) != nil }
 
-    /// PostScript name of the nearest shipped face. Golos starts at 400, so lighter asks get Regular.
+    /// PostScript name of the face for a requested weight. Regular and lighter get Medium (the Hermes
+    /// rule for text on dark); heavier weights get their own face.
     static func faceName(_ weight: Font.Weight) -> String {
         let order: [Font.Weight] = [.ultraLight, .thin, .light, .regular, .medium, .semibold, .bold, .heavy, .black]
         let rank = order.firstIndex(of: weight) ?? 3
         let face: String
         switch rank {
-        case ...3: face = "Regular"
+        case ...3: face = "Medium"
         case 4: face = "Medium"
         case 5: face = "SemiBold"
         default: face = "Bold"
@@ -59,9 +67,9 @@ enum AppTypeface {
         return Font(systemUIFont(size, weight: weight, design: design) as CTFont)
     }
 
-    /// SF as a SwiftUI font, for the condensed display titles.
-    static func systemFace(_ size: CGFloat, weight: Font.Weight, width: UIFont.Width) -> Font {
-        Font(systemUIFont(size, weight: weight, width: width) as CTFont)
+    /// The display face (Oswald Light) at a nominal SF Compressed size. Fixed size, like before.
+    static func display(_ size: CGFloat) -> Font {
+        .custom("\(displayFamily)-Light", fixedSize: (size * displayScale).rounded())
     }
 
     /// The UIKit font for a text style, scaled with the system text size.

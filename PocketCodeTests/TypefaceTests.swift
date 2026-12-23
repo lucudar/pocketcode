@@ -22,14 +22,26 @@ final class TypefaceTests: XCTestCase {
         }
     }
 
+    func testDisplayFaceIsRegisteredWithCyrillic() {
+        AppTypeface.install()
+        let russian = Array("АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯабвгдеёжзийклмнопрстуфхцчшщъыьэюя".utf16)
+        guard let font = UIFont(name: "\(AppTypeface.displayFamily)-Light", size: 34) else {
+            return XCTFail("\(AppTypeface.displayFamily)-Light is not registered")
+        }
+        var glyphs = [CGGlyph](repeating: 0, count: russian.count)
+        XCTAssertTrue(CTFontGetGlyphsForCharacters(font as CTFont, russian, &glyphs, russian.count))
+    }
+
     func testWeightsMapToNearestFace() {
-        XCTAssertEqual(AppTypeface.faceName(.light), "\(AppTypeface.family)-Regular")
-        XCTAssertEqual(AppTypeface.faceName(.regular), "\(AppTypeface.family)-Regular")
+        XCTAssertEqual(AppTypeface.faceName(.light), "\(AppTypeface.family)-Medium")
+        XCTAssertEqual(AppTypeface.faceName(.regular), "\(AppTypeface.family)-Medium")
+        XCTAssertEqual(AppTypeface.faceName(.medium), "\(AppTypeface.family)-Medium")
         XCTAssertEqual(AppTypeface.faceName(.semibold), "\(AppTypeface.family)-SemiBold")
         XCTAssertEqual(AppTypeface.faceName(.black), "\(AppTypeface.family)-Bold")
     }
 
     func testLicenceShipsWithTheFont() {
         XCTAssertNotNil(Bundle.main.url(forResource: "\(AppTypeface.family)-OFL", withExtension: "txt"))
+        XCTAssertNotNil(Bundle.main.url(forResource: "\(AppTypeface.displayFamily)-OFL", withExtension: "txt"))
     }
 }
