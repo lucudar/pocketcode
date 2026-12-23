@@ -397,16 +397,18 @@ enum Fmt {
 
 enum Typo {
     static func reading(_ style: Font.TextStyle, serif: Bool) -> Font {
-        .system(style, design: serif ? .serif : .default)
+        serif ? .system(style, design: .serif) : AppTypeface.font(style)
     }
 
+    /// "Обычный" is the app's main face; the other picks stay system designs.
     static func reading(_ style: Font.TextStyle, font: ReplyFont) -> Font {
-        .system(style, design: font.design)
+        font == .sans ? AppTypeface.font(style) : .system(style, design: font.design)
     }
 
     /// The condensed light display face: only for H1s, panel titles and the wordmark.
+    /// Always SF Compressed, not the main face.
     static func display(_ size: CGFloat) -> Font {
-        .system(size: size, weight: .light).width(.compressed)
+        AppTypeface.systemFace(size, weight: .light, width: .compressed)
     }
 
     static let greeting = display(40)
