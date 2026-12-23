@@ -17,6 +17,9 @@ private struct ToolFailure: LocalizedError {
 final class WorkspaceTools {
     let root: URL
     private let fm = FileManager.default
+    /// Parallel sub-agents and chats can change the same file: each change reads, edits and writes
+    /// as one step, so none overwrites another. Shared, because every chat has its own instance.
+    private static let changeLock = NSLock()
     private let rootPath: String
 
     static let ignoredNames: Set<String> = [
@@ -126,12 +129,12 @@ final class WorkspaceTools {
             switch name {
             case "list": result = try list(args["path"]?.string)
             case "read": result = try read(args)
-            case "write": result = try write(args)
-            case "edit": result = try edit(args)
+            case "write": result = try Self.changeLock.withLock { try write(args) }
+            case "edit": result = try Self.changeLock.withLock { try edit(args) }
             case "glob": result = try glob(args)
             case "grep": result = try grep(args)
-            case "delete": result = try delete(args)
-            case "move": result = try move(args)
+            case "delete": result = try Self.changeLock.withLock { try delete(args) }
+            case "move": result = try Self.changeLock.withLock { try move(args) }
             case "webfetch": result = try await webfetch(args)
             default: throw ToolFailure("Неизвестный инструмент: \(name)")
             }
@@ -254,20 +257,60 @@ final class WorkspaceTools {
 
     // MARK: - read
 
-    private func readText(_ url: URL) throws -> String {
+    private struct TextFile {
+        let text: String
+        let encoding: String.Encoding
+    }
+
+    private func encodeText(_ text: String, encoding: String.Encoding) throws -> Data {
+        guard let data = text.data(using: encoding, allowLossyConversion: false),
+              let decoded = String(data: data, encoding: encoding),
+              // Foundation strips a UTF-8 BOM; compare using Swift's byte-preserving decoder.
+              (encoding == .utf8 ? String(decoding: data, as: UTF8.self) : decoded)
+                .unicodeScalars.elementsEqual(text.unicodeScalars) else {
+            throw ToolFailure("Текст нельзя сохранить без потерь в исходной кодировке. Файл не изменён.")
+        }
+        return data
+    }
+
+    private func readText(_ url: URL) throws -> TextFile {
         guard fm.fileExists(atPath: url.path) else { throw ToolFailure("Файл не найден: \(relative(url))") }
         guard !isDirectory(url) else { throw ToolFailure("Это папка, используйте list: \(relative(url))") }
         let data = try Data(contentsOf: url)
         if data.count > 8_000_000 { throw ToolFailure("Файл слишком большой (\(data.count / 1024) КБ)") }
         if data.prefix(8000).contains(0) { throw ToolFailure("Бинарный файл: \(relative(url))") }
-        if let s = String(data: data, encoding: .utf8) { return s }
-        if let s = String(data: data, encoding: .isoLatin1) { return s }
-        throw ToolFailure("Не удалось прочитать файл как текст")
+        let file: TextFile
+        if String(data: data, encoding: .utf8) != nil {
+            // Unlike Foundation's initializer, this retains a BOM for edits and undo.
+            file = TextFile(text: String(decoding: data, as: UTF8.self), encoding: .utf8)
+        } else {
+            // 0x98 is undefined in CP1251. Never silently reinterpret damaged Cyrillic
+            // as Latin-1 or accept a decoder's replacement character.
+            guard !data.contains(0x98) else {
+                throw ToolFailure("Не удалось определить кодировку: недопустимый байт 0x98. Файл не изменён.")
+            }
+            // These single-byte encodings overlap. Require a whole Cyrillic word,
+            // not a lone accented character (e.g. Latin-1 café would become cafй).
+            let cp1251 = String(data: data, encoding: .windowsCP1251)
+            let word = #"(?<![A-Za-zА-Яа-яЁё])[А-Яа-яЁё]{2,}(?![A-Za-zА-Яа-яЁё])"#
+            let encoding: String.Encoding = cp1251?.range(of: word, options: .regularExpression) != nil
+                ? .windowsCP1251 : .isoLatin1
+            guard let text = String(data: data, encoding: encoding) else {
+                throw ToolFailure("Не удалось прочитать файл без потерь в исходной кодировке.")
+            }
+            file = TextFile(text: text, encoding: encoding)
+        }
+        guard try encodeText(file.text, encoding: file.encoding) == data else {
+            throw ToolFailure("Декодирование в исходной кодировке изменяет байты. Файл не изменён.")
+        }
+        return file
     }
 
     private func read(_ args: JSONValue) throws -> ToolResult {
         let url = try resolve(try required(args, "filePath"))
-        let text = try readText(url)
+        var text = try readText(url).text
+        // Keep read's existing UTF-8 display (without the byte-order mark).
+        if text.first == "\u{FEFF}" { text.removeFirst() }
         let lines = text.components(separatedBy: "\n")
         let start = max(0, (args["offset"]?.int ?? 1) - 1)
         let limit = max(1, args["limit"]?.int ?? 2000)
@@ -295,7 +338,7 @@ final class WorkspaceTools {
 
     private func write(_ args: JSONValue) throws -> ToolResult {
         let url = try resolve(try required(args, "filePath"))
-        let content = args["content"]?.string ?? ""
+        let content = try required(args, "content")
         let existed = fm.fileExists(atPath: url.path)
         guard !isDirectory(url) else { throw ToolFailure("Это папка: \(relative(url))") }
         let snap = try snapshot(url)
@@ -317,8 +360,8 @@ final class WorkspaceTools {
     private func snapshot(_ url: URL) throws -> (text: String?, backup: String?) {
         guard fm.fileExists(atPath: url.path) else { return (nil, nil) }
         if !isDirectory(url), let data = try? Data(contentsOf: url), data.count <= 1_000_000,
-           !data.prefix(8000).contains(0), let text = String(data: data, encoding: .utf8) {
-            return (text, nil)
+           !data.prefix(8000).contains(0), String(data: data, encoding: .utf8) != nil {
+            return (String(decoding: data, as: UTF8.self), nil)
         }
         let dest = trashDir.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try fm.createDirectory(at: dest, withIntermediateDirectories: true)
@@ -347,7 +390,8 @@ final class WorkspaceTools {
         }
         if change.existedBefore {
             try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try (change.before ?? "").write(to: url, atomically: true, encoding: .utf8)
+            let encoding = change.textEncoding.map { String.Encoding(rawValue: $0) } ?? .utf8
+            try encodeText(change.before ?? "", encoding: encoding).write(to: url, options: .atomic)
         } else if fm.fileExists(atPath: url.path) {
             try fm.removeItem(at: url)
         }
@@ -372,13 +416,14 @@ final class WorkspaceTools {
             throw ToolFailure("Нельзя повторить изменение \(change.path)")
         }
         try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try after.write(to: url, atomically: true, encoding: .utf8)
+        let encoding = change.textEncoding.map { String.Encoding(rawValue: $0) } ?? .utf8
+        try encodeText(after, encoding: encoding).write(to: url, options: .atomic)
     }
 
     private func edit(_ args: JSONValue) throws -> ToolResult {
         let url = try resolve(try required(args, "filePath"))
         let oldString = try required(args, "oldString")
-        let newString = args["newString"]?.string ?? ""
+        let newString = try required(args, "newString")
         let replaceAll = args["replaceAll"]?.bool ?? false
 
         if oldString.isEmpty {
@@ -391,7 +436,8 @@ final class WorkspaceTools {
             return ToolResult(output: "Создан файл \(relative(url))", isError: false, title: relative(url), changes: [change])
         }
 
-        var text = try readText(url)
+        let source = try readText(url)
+        var text = source.text
         let original = text
         var old = oldString
         var new = newString
@@ -413,9 +459,11 @@ final class WorkspaceTools {
         } else if let range = text.range(of: old) {
             text.replaceSubrange(range, with: new)
         }
-        try text.write(to: url, atomically: true, encoding: .utf8)
+        let data = try encodeText(text, encoding: source.encoding)
+        try data.write(to: url, options: .atomic)
         let suffix = replaceAll && count > 1 ? " (\(count) замен)" : ""
-        let change = FileChange.make(path: relative(url), before: original, after: text, existedBefore: true, existsAfter: true)
+        var change = FileChange.make(path: relative(url), before: original, after: text, existedBefore: true, existsAfter: true)
+        change.textEncoding = source.encoding == .utf8 ? nil : source.encoding.rawValue
         return ToolResult(output: "Файл \(relative(url)) изменён\(suffix)", isError: false, title: relative(url), changes: [change])
     }
 
