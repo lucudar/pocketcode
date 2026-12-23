@@ -1,6 +1,6 @@
 # PocketCode
 
-ИИ-агент для кода на iPhone в духе [opencode](https://opencode.ai). Плоский тёмно-синий интерфейс: слои одного navy-цвета, один яркий акцент (синий по умолчанию, можно выбрать другой), маленькие скругления, узкий заголовочный шрифт, светлая и тёмная тема. Основной шрифт — [Onest](https://fonts.google.com/specimen/Onest) (SIL Open Font License, файлы и лицензия в `PocketCode/Resources/Fonts`); узкие заголовки, код и имена моделей остаются в системных SF Compressed и SF Mono.
+ИИ-агент для кода на iPhone в духе [opencode](https://opencode.ai). Плоский тёмно-синий интерфейс: слои одного navy-цвета, один яркий акцент (синий по умолчанию, можно выбрать другой), маленькие скругления, узкий заголовочный шрифт, светлая и тёмная тема. Основной шрифт — [Golos Text](https://fonts.google.com/specimen/Golos+Text) (SIL Open Font License, файлы и лицензия в `PocketCode/Resources/Fonts`); узкие заголовки, код и имена моделей остаются в системных SF Compressed и SF Mono.
 
 ## Два режима
 

@@ -12,10 +12,11 @@ import UIKit
 /// module's own declarations over the identical ones it imports, so every `.font(.body)` in the app
 /// resolves here. Monospaced, rounded and serif requests still get the system faces.
 ///
-/// To swap the family: put its static faces (`<Family>-Light/Regular/Medium/SemiBold/Bold.ttf`) and
-/// licence into `Resources/Fonts` and change `family`. Nothing else names the font.
+/// To swap the family: put its static faces (`<Family>-Regular/Medium/SemiBold/Bold.ttf`) and
+/// licence (`<Family>-OFL.txt`) into `Resources/Fonts` and change `family`. Nothing else names the font.
 enum AppTypeface {
-    static let family = "Onest"
+    /// PostScript prefix of the faces (Golos Text). Files are named the same way.
+    static let family = "GolosText"
 
     /// Registers the bundled faces and styles the UIKit bars. Call once at launch, before any view.
     /// If a file is missing, `Font.custom` falls back to the system face, so text never disappears.
@@ -29,14 +30,13 @@ enum AppTypeface {
 
     static var isAvailable: Bool { UIFont(name: faceName(.regular), size: 12) != nil }
 
-    /// PostScript name of the nearest shipped face.
+    /// PostScript name of the nearest shipped face. Golos starts at 400, so lighter asks get Regular.
     static func faceName(_ weight: Font.Weight) -> String {
         let order: [Font.Weight] = [.ultraLight, .thin, .light, .regular, .medium, .semibold, .bold, .heavy, .black]
         let rank = order.firstIndex(of: weight) ?? 3
         let face: String
         switch rank {
-        case ...2: face = "Light"
-        case 3: face = "Regular"
+        case ...3: face = "Regular"
         case 4: face = "Medium"
         case 5: face = "SemiBold"
         default: face = "Bold"
