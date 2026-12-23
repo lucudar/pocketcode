@@ -267,6 +267,14 @@ struct SidebarView: View {
     @Environment(\.accent) private var accent
     @Environment(\.ui) private var ui
     @State private var query = ""
+    @State private var messageMatches: [String: String] = [:]
+    @State private var searchingMessages = false
+    @State private var completedMessageQuery = ""
+
+    private var messageSearchKey: String {
+        query + shell.recents.map { "\($0.id):\($0.updatedAt.timeIntervalSince1970)" }.joined(separator: "|")
+    }
+
     /// Folder names of collapsed projects ("" is the chats without a project), one per line.
     @AppStorage("pocketcode.sidebar.collapsed") private var collapsedRaw = ""
     /// Projects showing all their chats instead of the first few.
@@ -317,17 +325,20 @@ struct SidebarView: View {
     }
 
     private var searching: Bool {
-        !query.trimmingCharacters(in: .whitespaces).isEmpty
+        !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private var filtered: [RecentChat] {
-        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !q.isEmpty else { return shell.recents }
-        return shell.recents.filter { $0.title.lowercased().contains(q) || $0.project.name.lowercased().contains(q) }
+        return shell.recents.filter {
+            $0.title.lowercased().contains(q) || $0.project.name.lowercased().contains(q)
+                || (completedMessageQuery == q && messageMatches[$0.id] != nil)
+        }
     }
 
     private var matchedProjects: [Project] {
-        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return projects.projects.filter { $0.name.lowercased().contains(q) || $0.meta.summary.lowercased().contains(q) }
     }
 
@@ -351,7 +362,7 @@ struct SidebarView: View {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass")
                     .foregroundStyle(Color.inkTertiary)
-                TextField("Поиск по чатам и проектам", text: $query)
+                TextField("Чаты, сообщения и проекты", text: $query)
                     .submitLabel(.search)
                 if !query.isEmpty {
                     Button { query = "" } label: {
@@ -422,6 +433,12 @@ struct SidebarView: View {
             .buttonStyle(.plain)
         }
         .background(Color.sidebarBackground.ignoresSafeArea())
+        .task(id: messageSearchKey) { await searchMessages() }
+        .onAppear {
+            #if DEBUG
+            if ProcessInfo.processInfo.environment["PC_SCREEN"] == "search" { query = "open-meteo" }
+            #endif
+        }
         .alert(alertTitle, isPresented: Binding(get: { alert != nil }, set: { if !$0 { alert = nil } })) {
             TextField("Название", text: $renameText)
             Button("Сохранить") { applyRename() }
@@ -608,8 +625,49 @@ struct SidebarView: View {
             }
         }
         sectionHeader("Чаты")
-        if filtered.isEmpty { emptyHint("Ничего не найдено") }
-        ForEach(filtered) { chat in chatRow(chat, nested: false) }
+        if searchingMessages { ProgressView("Поиск в сообщениях…").font(.caption).padding(12) }
+        if filtered.isEmpty && !searchingMessages { emptyHint("Ничего не найдено") }
+        ForEach(filtered) { chat in
+            VStack(alignment: .leading, spacing: 0) {
+                chatRow(chat, nested: false)
+                if completedMessageQuery == query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+                   let snippet = messageMatches[chat.id] {
+                    Button { shell.open(.local(chat.project, chat.sessionID)) } label: {
+                        Text(snippet).font(.caption).foregroundStyle(Color.inkSecondary)
+                            .lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.leading, 36).padding(.trailing, 12).padding(.bottom, 8)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private func searchMessages() async {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        messageMatches = [:]
+        completedMessageQuery = ""
+        guard !q.isEmpty else { searchingMessages = false; return }
+        searchingMessages = true
+        do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+        let chats = shell.recents
+        let worker = Task.detached(priority: .userInitiated) { () -> [String: String] in
+            var found: [String: String] = [:]
+            for chat in chats {
+                if Task.isCancelled { break }
+                guard let session = SessionStore.load(chat.project.url, id: chat.sessionID),
+                      let snippet = ChatMessageSearch.snippet(in: session.messages, query: q) else { continue }
+                found[chat.id] = snippet
+            }
+            return found
+        }
+        let found = await withTaskCancellationHandler {
+            await worker.value
+        } onCancel: { worker.cancel() }
+        guard !Task.isCancelled else { return }
+        messageMatches = found
+        completedMessageQuery = q
+        searchingMessages = false
     }
 
     private func sectionHeader(_ title: String) -> some View {

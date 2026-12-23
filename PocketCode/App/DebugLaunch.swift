@@ -19,6 +19,18 @@ enum DebugLaunch {
         case "sidebar":
             if let demo { shell.open(.local(demo, "demo-chat-1")) }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { shell.setSidebar(true) }
+        case "search":
+            if let demo { shell.open(.local(demo, "demo-chat-1")) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { shell.setSidebar(true) }
+        case "editor", "editor-find":
+            if let demo {
+                let file = demo.url.appendingPathComponent("index.html")
+                let source = "<header class=\"top\">\n  <h1>Погода</h1>\n  <p id=\"city\">Москва</p>\n</header>\n\n<main>Прогноз на неделю</main>\n"
+                try? Data(source.utf8).write(to: file, options: .atomic)
+                router.push(.fileEditor(demo, file))
+            }
+        case "github-diff":
+            if let demo { router.push(.github(demo)) }
         case "projects":
             router.push(.projects)
         case "project":

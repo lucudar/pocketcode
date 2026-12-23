@@ -27,6 +27,7 @@ struct GitHubSyncView: View {
     @State private var newRepoPrivate = true
     @State private var confirmUnlink = false
     @State private var loaded = false
+    @State private var previewChange: SyncPlanner.Change?
 
     private var live: Project { projects.current(project) }
     private var hasToken: Bool { !settings.githubToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -77,10 +78,24 @@ struct GitHubSyncView: View {
         .onAppear {
             guard !loaded else { return }
             loaded = true
+            #if DEBUG
+            if ProcessInfo.processInfo.environment["PC_SCREEN"] == "github-diff" {
+                link = GitHubLink(owner: "demo", repo: "weather", branch: "main", commit: "abc1234", files: [:])
+                previewChange = SyncPlanner.Change(path: "index.html", kind: .modified)
+                return
+            }
+            #endif
             newRepoName = ProjectStore.sanitize(live.name).replacingOccurrences(of: " ", with: "-")
             reload()
         }
         .refreshable { reload() }
+        .sheet(item: $previewChange) { change in
+            if let link {
+                NavigationStack {
+                    GitHubDiffView(project: live, link: link, change: change, token: settings.githubToken)
+                }
+            }
+        }
         .confirmationDialog("Отвязать проект от GitHub?", isPresented: $confirmUnlink, titleVisibility: .visible) {
             Button("Отвязать", role: .destructive) {
                 GitHubLink.remove(live.url)
@@ -151,7 +166,9 @@ struct GitHubSyncView: View {
                     .foregroundStyle(Color.inkTertiary)
             } else {
                 ForEach(changes.prefix(200)) { change in
-                    changeRow(change)
+                    Button { previewChange = change } label: { changeRow(change) }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Открыть сравнение с последним синхронизированным коммитом")
                 }
                 if changes.count > 200 {
                     Text("и ещё \(changes.count - 200)")
@@ -161,7 +178,7 @@ struct GitHubSyncView: View {
             }
         } header: {
             HStack {
-                Text("Изменения на телефоне")
+                Text("Изменения на телефоне · нажмите для diff")
                 Spacer()
                 if !changes.isEmpty {
                     Text("\(changes.count)").monospacedDigit()
