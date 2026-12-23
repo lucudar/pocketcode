@@ -60,8 +60,6 @@ struct ProjectsListView: View {
                     .padding(.vertical, 40)
                 }
                 .listRowBackground(Color.clear)
-                .onAppear { headerVisible = true }
-                .onDisappear { headerVisible = false }
             } else {
                 Section {
                     Text("Проекты")
@@ -91,7 +89,8 @@ struct ProjectsListView: View {
         }
         .listStyle(.insetGrouped)
         .warmBackground()
-        .headerTitle("Проекты", headerVisible: headerVisible)
+        // Пустой экран сам показывает крупный заголовок, поэтому в баре его не дублируем.
+        .headerTitle("Проекты", headerVisible: projects.projects.isEmpty || headerVisible)
         .navBarBackground()
         .searchable(text: $query, prompt: "Поиск проектов")
         .toolbar {
