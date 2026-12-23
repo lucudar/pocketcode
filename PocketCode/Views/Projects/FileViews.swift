@@ -223,6 +223,13 @@ struct FileEditorView: View {
     @State private var editing = false
     @State private var loadError: String?
     @State private var loaded = false
+    @State private var encoding = String.Encoding.utf8
+    @State private var saveError: String?
+    @State private var finding = false
+    @State private var findQuery = ""
+    @State private var matchIndex = 0
+    @State private var navigationToken = 0
+    @State private var matches: [NSRange] = []
 
     private var dirty: Bool { text != original }
 
@@ -232,6 +239,14 @@ struct FileEditorView: View {
                 ContentUnavailableView("Не удалось открыть", systemImage: "doc.questionmark", description: Text(loadError))
             } else if !loaded {
                 ProgressView()
+            } else if finding {
+                VStack(spacing: 0) {
+                    findBar
+                    SearchableCodeEditor(text: $text, fontSize: CGFloat(settings.codeFontSize),
+                                         editable: editing, match: matches.indices.contains(matchIndex) ? matches[matchIndex] : nil,
+                                         navigationToken: navigationToken)
+                        .background(Color.codeBackground)
+                }
             } else if editing {
                 CodeTextEditor(text: $text, fontSize: CGFloat(settings.codeFontSize))
                     .background(Color.codeBackground)
@@ -244,6 +259,12 @@ struct FileEditorView: View {
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(editing && dirty)
         .toolbar {
+            if loaded {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { finding.toggle() } label: { Image(systemName: "magnifyingglass") }
+                        .accessibilityLabel("Найти в файле")
+                }
+            }
             if editing {
                 if dirty {
                     ToolbarItem(placement: .topBarLeading) {
@@ -279,22 +300,66 @@ struct FileEditorView: View {
             }
         }
         .task { load() }
+        .onChange(of: findQuery) { _, _ in updateMatches(reset: true) }
+        .onChange(of: text) { _, _ in updateMatches() }
+        .alert("Не удалось сохранить", isPresented: Binding(get: { saveError != nil }, set: { if !$0 { saveError = nil } })) {
+            Button("ОК", role: .cancel) { saveError = nil }
+        } message: { Text(saveError ?? "") }
+    }
+
+    private var findBar: some View {
+        HStack(spacing: 10) {
+            TextField("Найти в файле", text: $findQuery)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.search)
+                .onSubmit { moveMatch() }
+            Text(matches.isEmpty ? "0/0" : "\(matchIndex + 1)/\(matches.count)\(matches.count == TextSearch.matchLimit ? "+" : "")")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(Color.inkSecondary)
+                .accessibilityLabel("Совпадение \(matches.isEmpty ? 0 : matchIndex + 1) из \(matches.count)")
+            Button { moveMatch(backwards: true) } label: { Image(systemName: "chevron.up") }
+                .accessibilityLabel("Предыдущее совпадение")
+                .disabled(matches.isEmpty)
+            Button { moveMatch() } label: { Image(systemName: "chevron.down") }
+                .accessibilityLabel("Следующее совпадение")
+                .disabled(matches.isEmpty)
+            Button { finding = false } label: { Image(systemName: "xmark") }
+                .accessibilityLabel("Закрыть поиск")
+        }
+        .padding(12)
+        .background(Color.subtleFill)
+    }
+
+    private func updateMatches(reset: Bool = false) {
+        matches = TextSearch.ranges(in: text, query: findQuery)
+        if reset {
+            matchIndex = 0
+            navigationToken += 1
+        } else {
+            // Typing updates highlights, not the caret or viewport.
+            matchIndex = min(matchIndex, max(0, matches.count - 1))
+        }
+    }
+
+    private func moveMatch(backwards: Bool = false) {
+        matchIndex = TextSearch.nextIndex(matchIndex, count: matches.count, backwards: backwards)
+        navigationToken += 1
     }
 
     private func load() {
         guard !loaded else { return }
         do {
-            let data = try Data(contentsOf: url)
-            if data.prefix(8000).contains(0) {
-                loadError = "Это бинарный файл, его нельзя открыть как текст."
-                return
+            let file = try TextFile.read(url)
+            text = file.text
+            original = file.text
+            encoding = file.encoding
+            #if DEBUG
+            if ProcessInfo.processInfo.environment["PC_SCREEN"] == "editor-find" {
+                finding = true
+                findQuery = "header"
             }
-            guard let s = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) else {
-                loadError = "Неизвестная кодировка"
-                return
-            }
-            text = s
-            original = s
+            #endif
             loaded = true
         } catch {
             loadError = error.localizedDescription
@@ -307,12 +372,12 @@ struct FileEditorView: View {
             return
         }
         do {
-            try text.write(to: url, atomically: true, encoding: .utf8)
+            try TextFile.encode(text, encoding: encoding).write(to: url, options: .atomic)
             original = text
             editing = false
             Haptics.success()
         } catch {
-            loadError = error.localizedDescription
+            saveError = error.localizedDescription
         }
     }
 }

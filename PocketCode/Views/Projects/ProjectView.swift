@@ -573,10 +573,13 @@ struct ProjectInstructionsView: View {
     let project: Project
     @Environment(\.dismiss) private var dismiss
     @State private var text = ""
-    @State private var original = ""
+    @State private var document: ProjectInstructions?
     @State private var loaded = false
+    @State private var errorText: String?
+    @State private var confirmingDiscard = false
 
     private var url: URL { ProjectStore.instructionsURL(project.url) }
+    private var isDirty: Bool { document.map { text != $0.text } ?? false }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -591,6 +594,7 @@ struct ProjectInstructionsView: View {
                 .font(.system(.callout, design: .monospaced))
                 .scrollContentBackground(.hidden)
                 .padding(.horizontal, 12)
+                .disabled(document == nil)
                 .overlay(alignment: .topLeading) {
                     if text.isEmpty {
                         Text("# Инструкции\n- Пиши на TypeScript\n- Тесты: npm test")
@@ -605,35 +609,57 @@ struct ProjectInstructionsView: View {
         .background(Color.appBackground.ignoresSafeArea())
         .navigationTitle("AGENTS.md")
         .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(isDirty)
         .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                if isDirty {
+                    Button("Отмена") { confirmingDiscard = true }
+                }
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 Button("Сохранить") {
-                    save()
-                    dismiss()
+                    if save() { dismiss() }
                 }
-                .disabled(text == original)
+                .disabled(!isDirty)
             }
+        }
+        .confirmationDialog("Отменить изменения в AGENTS.md?", isPresented: $confirmingDiscard, titleVisibility: .visible) {
+            Button("Не сохранять", role: .destructive) { dismiss() }
+            Button("Продолжить редактирование", role: .cancel) {}
+        }
+        .alert("Инструкции проекта", isPresented: Binding(
+            get: { errorText != nil },
+            set: { if !$0 { errorText = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(errorText ?? "")
         }
         .onAppear {
             guard !loaded else { return }
             loaded = true
-            original = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
-            text = original
-        }
-        .onDisappear {
-            if text != original { save() }
+            do {
+                let loaded = try ProjectInstructions.load(url)
+                document = loaded
+                text = loaded.text
+            } catch {
+                errorText = "Не удалось открыть AGENTS.md: \(error.localizedDescription)"
+            }
         }
     }
 
-    private func save() {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty {
-            try? FileManager.default.removeItem(at: url)
-        } else {
-            try? text.write(to: url, atomically: true, encoding: .utf8)
+    private func save() -> Bool {
+        guard var document else { return false }
+        do {
+            try document.save(text)
+            self.document = document
+            Haptics.success()
+            return true
+        } catch {
+            errorText = "Не удалось сохранить AGENTS.md: \(error.localizedDescription)"
+            Haptics.error()
+            return false
         }
-        original = text
-        Haptics.success()
     }
 }
 
