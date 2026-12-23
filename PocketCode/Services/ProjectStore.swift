@@ -417,7 +417,7 @@ enum SessionStore {
     }
 
     /// Moves a chat to another project, copying the attachments its messages point at.
-    /// If an attachment can't be copied the move fails and the chat stays where it was.
+    /// Missing source files are skipped; a failed copy of an existing file keeps the chat in place.
     static func move(_ id: String, from source: URL, to target: URL) throws {
         guard let session = load(source, id: id) else {
             throw LLMError(message: "Чат не найден")
@@ -432,13 +432,16 @@ enum SessionStore {
                     guard case .attachment(let attachment) = part.kind else { continue }
                     let from = AttachmentStore.url(attachment, root: source)
                     let to = AttachmentStore.url(attachment, root: target)
+                    // An already missing file cannot be recovered by keeping the chat here.
+                    // Skip it before comparing with a destination file that happens to share its path.
+                    guard fm.fileExists(atPath: from.path) else { continue }
                     if fm.fileExists(atPath: to.path) {
                         guard fm.contentsEqual(atPath: from.path, andPath: to.path) else {
                             throw LLMError(message: "В проекте уже есть другое вложение по пути \(attachment.path). Исходный чат не перемещён.")
                         }
                     } else {
                         try fm.createDirectory(at: to.deletingLastPathComponent(), withIntermediateDirectories: true)
-                        // Missing or unreadable attachments must fail the move, not disappear silently.
+                        // Read/copy errors for existing attachments must still abort the move.
                         try fm.copyItem(at: from, to: to)
                     }
                 }

@@ -76,15 +76,49 @@ final class PersistenceAuditTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: AttachmentStore.url(file, root: target)), Data("target".utf8))
     }
 
-    func testMissingAttachmentDoesNotMoveChatOrDeleteItsSource() throws {
+    func testMissingAttachmentDoesNotBlockMovingTheChat() throws {
         let session = chat(attachment: attachment())
         SessionStore.save(session, project: source)
+
+        try SessionStore.move(session.id, from: source, to: target)
+
+        XCTAssertFalse(SessionStore.exists(source, id: session.id))
+        XCTAssertEqual(SessionStore.load(target, id: session.id), session)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: AttachmentStore.url(attachment(), root: target).path))
+    }
+
+    func testMissingSourceAttachmentDoesNotConflictWithExistingDestinationFile() throws {
+        let file = attachment()
+        let session = chat(attachment: file)
+        SessionStore.save(session, project: source)
+        try writeAttachment(file, project: target, text: "unrelated destination file")
+
+        try SessionStore.move(session.id, from: source, to: target)
+
+        XCTAssertFalse(SessionStore.exists(source, id: session.id))
+        XCTAssertEqual(SessionStore.load(target, id: session.id), session)
+        XCTAssertEqual(try Data(contentsOf: AttachmentStore.url(file, root: target)), Data("unrelated destination file".utf8))
+    }
+
+    func testExistingAttachmentCopyFailureKeepsSourceChatAndFile() throws {
+        let file = attachment()
+        let session = chat(attachment: file)
+        SessionStore.save(session, project: source)
+        try writeAttachment(file, project: source, text: "source")
+        // A regular file where the target attachments directory must be blocks the copy,
+        // on both iOS and a root Linux test worker (unlike permission-bit fixtures).
+        let blockedDirectory = AttachmentStore.url(file, root: target).deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: blockedDirectory.deletingLastPathComponent(),
+                                                withIntermediateDirectories: true)
+        try Data("blocker".utf8).write(to: blockedDirectory)
         let before = try sessionData(source, id: session.id)
 
         XCTAssertThrowsError(try SessionStore.move(session.id, from: source, to: target))
 
         XCTAssertEqual(try sessionData(source, id: session.id), before)
         XCTAssertFalse(SessionStore.exists(target, id: session.id))
+        XCTAssertEqual(try Data(contentsOf: AttachmentStore.url(file, root: source)), Data("source".utf8))
+        XCTAssertEqual(try Data(contentsOf: blockedDirectory), Data("blocker".utf8))
     }
 
     func testNormalMoveCopiesRepeatedAttachmentAndPreservesUnrelatedChat() throws {

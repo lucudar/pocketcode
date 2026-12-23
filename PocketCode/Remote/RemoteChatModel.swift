@@ -11,6 +11,8 @@ final class RemoteChatModel: ChatController {
     private var defaults: [String: String] = [:]
     private var contextLimits: [String: Int] = [:]
     private let settings: SettingsStore
+    /// Default recovery pacing; tests can run deterministic offline polls without sleeping.
+    var recoveryDelayNanoseconds: UInt64 = 3_000_000_000
 
     init(api: OpenCodeAPI, server: ServerConfig, session: OCSession, settings: SettingsStore) {
         self.api = api
@@ -80,8 +82,8 @@ final class RemoteChatModel: ChatController {
         errorBanner = nil
         var localParts: [ChatPart] = attachments.map { ChatPart(kind: .file($0.name)) }
         if !trimmed.isEmpty { localParts.append(ChatPart(kind: .text(trimmed))) }
-        let knownIDs = Set(messages.map(\.id))
-        messages.append(ChatMessage(id: "local-\(UUID().uuidString)", role: .user, parts: localParts))
+        let messageID = Self.makeMessageID()
+        messages.append(ChatMessage(id: "local-\(messageID)", role: .user, parts: localParts))
         let files = attachments.map { OpenCodeAPI.FilePart(name: $0.name, mime: $0.mime, data: $0.data) }
         isRunning = true
         let model = self.model
@@ -90,38 +92,46 @@ final class RemoteChatModel: ChatController {
         sendTask = Task { [weak self] in
             guard let self else { return }
             do {
-                try await self.api.prompt(self.sessionID, text: trimmed, files: files, model: model, agent: agent, system: system)
+                try await self.api.prompt(self.sessionID, text: trimmed, files: files, model: model, agent: agent, system: system, messageID: messageID)
                 await self.reload()
             } catch {
                 if Task.isCancelled { return }
                 // The connection dropped (e.g. the phone went to sleep) but the server keeps working:
                 // follow the session until it's done instead of reporting an error.
-                await self.followUntilIdle(knownIDs: knownIDs, draft: trimmed, error: error)
+                await self.followUntilIdle(messageID: messageID, draft: trimmed, error: error)
             }
             if !Task.isCancelled { self.finishRun(quiet: true) }
         }
     }
 
+    /// OpenCode's ascending message IDs: timestamp/counter prefix and a unique base62 suffix.
+    /// Supplying the ID in PromptInput lets HTTP history and SSE acknowledge this send exactly.
+    private static func makeMessageID() -> String {
+        let milliseconds = UInt64(Date().timeIntervalSince1970 * 1_000)
+        let prefix = String(format: "%012llx", (milliseconds << 12) & 0xffffffffffff)
+        let suffix = UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(14)
+        return "msg_" + prefix + suffix
+    }
+
     /// Polls the session after the prompt request failed, until the reply is finished.
-    private func followUntilIdle(knownIDs: Set<String>, draft: String, error: Error) async {
+    private func followUntilIdle(messageID: String, draft: String, error: Error) async {
         var misses = 0
         var attempt = 0
         while !Task.isCancelled && isRunning {
             attempt += 1
             retryNote = attempt == 1 ? nil : "Связь восстанавливается…"
-            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            try? await Task.sleep(nanoseconds: recoveryDelayNanoseconds)
             guard let loaded = try? await api.messages(sessionID) else {
                 retryNote = "Нет связи с \(server.name) — жду…"
                 continue
             }
             retryNote = nil
             apply(loaded: loaded, revert: nil)
-            let fresh = loaded.filter { !knownIDs.contains($0.id) }
-            if fresh.isEmpty {
+            guard let accepted = loaded.firstIndex(where: { $0.role == .user && $0.id == messageID }) else {
                 misses += 1
                 // The server never got the message.
                 if misses >= 3 {
-                    messages.removeAll { $0.id.hasPrefix("local-") }
+                    messages.removeAll { $0.id == "local-\(messageID)" }
                     errorBanner = (error as? LLMError)?.message ?? error.localizedDescription
                     restoredDraft = draft
                     Haptics.error()
@@ -129,7 +139,9 @@ final class RemoteChatModel: ChatController {
                 }
                 continue
             }
-            if let last = loaded.last, last.role == .assistant, !last.streaming { return }
+            misses = 0
+            if loaded.index(after: accepted) < loaded.endIndex,
+               let last = loaded.last, last.role == .assistant, !last.streaming { return }
         }
     }
 
@@ -269,11 +281,13 @@ final class RemoteChatModel: ChatController {
         }
         list.removeAll { $0.role == .user && $0.parts.isEmpty }
         let pending = messages.filter { $0.id.hasPrefix("local-") }
-        let knownIDs = Set(messages.filter { !$0.id.hasPrefix("local-") }.map(\.id))
-        // Only a new server user acknowledges the optimistic send. Assistant updates
-        // can grow the history without accepting it; removals can keep its size unchanged.
-        let serverHasUser = list.contains { $0.role == .user && !knownIDs.contains($0.id) }
-        messages = serverHasUser ? list : list + pending
+        let acceptedIDs = Set(list.filter { $0.role == .user }.map(\.id))
+        // History from another client (or an older page) is not this request's receipt.
+        // Each optimistic ID wraps the exact client-supplied OpenCode message ID.
+        let unacknowledged = pending.filter {
+            !acceptedIDs.contains(String($0.id.dropFirst("local-".count)))
+        }
+        messages = list + unacknowledged
         updateContextTokens()
     }
 
@@ -319,7 +333,7 @@ final class RemoteChatModel: ChatController {
         value?.string == sessionID
     }
 
-    private func handle(_ event: JSONValue) {
+    func handle(_ event: JSONValue) {
         guard let type = event["type"]?.string else { return }
         let props = event["properties"]
 
@@ -327,7 +341,7 @@ final class RemoteChatModel: ChatController {
         case "message.updated":
             guard let info = props?["info"], belongs(info["sessionID"]), let id = info["id"]?.string else { return }
             if info["role"]?.string == "user" {
-                messages.removeAll { $0.id.hasPrefix("local-") }
+                messages.removeAll { $0.id == "local-\(id)" }
             }
             if let i = messages.firstIndex(where: { $0.id == id }) {
                 var m = messages[i]

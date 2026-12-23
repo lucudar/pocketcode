@@ -127,7 +127,7 @@ final class OpenCodeAPI {
         var data: Data
     }
 
-    func prompt(_ sessionID: String, text: String, files: [FilePart] = [], model: ModelRef?, agent: String, system: String? = nil) async throws {
+    func prompt(_ sessionID: String, text: String, files: [FilePart] = [], model: ModelRef?, agent: String, system: String? = nil, messageID: String? = nil) async throws {
         var parts: [[String: Any]] = files.map {
             ["type": "file", "mime": $0.mime, "filename": $0.name,
              "url": "data:\($0.mime);base64,\($0.data.base64EncodedString())"]
@@ -141,6 +141,7 @@ final class OpenCodeAPI {
             body["model"] = ["providerID": model.providerID, "modelID": model.modelID]
         }
         if let system, !system.isEmpty { body["system"] = system }
+        if let messageID { body["messageID"] = messageID }
         try await json("POST", "session/\(sessionID)/message", body: body, timeout: 3600)
     }
 
