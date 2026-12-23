@@ -423,16 +423,32 @@ enum SessionStore {
             throw LLMError(message: "Чат не найден")
         }
         let fm = FileManager.default
-        for message in session.messages {
-            for part in message.parts {
-                guard case .attachment(let attachment) = part.kind else { continue }
-                let from = AttachmentStore.url(attachment, root: source)
-                let to = AttachmentStore.url(attachment, root: target)
-                guard fm.fileExists(atPath: from.path), !fm.fileExists(atPath: to.path) else { continue }
-                try fm.createDirectory(at: to.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try fm.copyItem(at: from, to: to)
+        guard !fm.fileExists(atPath: file(target, id).path) else {
+            throw LLMError(message: "В проекте уже есть чат с таким идентификатором. Исходный чат не перемещён.")
+        }
+        func copyAttachments(in messages: [ChatMessage]) throws {
+            for message in messages {
+                for part in message.parts {
+                    guard case .attachment(let attachment) = part.kind else { continue }
+                    let from = AttachmentStore.url(attachment, root: source)
+                    let to = AttachmentStore.url(attachment, root: target)
+                    if fm.fileExists(atPath: to.path) {
+                        guard fm.contentsEqual(atPath: from.path, andPath: to.path) else {
+                            throw LLMError(message: "В проекте уже есть другое вложение по пути \(attachment.path). Исходный чат не перемещён.")
+                        }
+                    } else {
+                        try fm.createDirectory(at: to.deletingLastPathComponent(), withIntermediateDirectories: true)
+                        // Missing or unreadable attachments must fail the move, not disappear silently.
+                        try fm.copyItem(at: from, to: to)
+                    }
+                }
+                // Earlier message versions are part of the saved chat too.
+                for branch in message.branches ?? [] {
+                    try copyAttachments(in: branch)
+                }
             }
         }
+        try copyAttachments(in: session.messages)
         try fm.createDirectory(at: dir(target), withIntermediateDirectories: true)
         let data = try JSONEncoder().encode(session)
         try data.write(to: file(target, id), options: .atomic)
