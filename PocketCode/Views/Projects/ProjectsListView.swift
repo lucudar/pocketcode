@@ -88,6 +88,8 @@ struct ProjectsListView: View {
             }
         }
         .listStyle(.insetGrouped)
+        // Убираем пустой отступ первой секции, чтобы заголовок стоял сразу под кнопками бара.
+        .contentMargins(.top, projects.projects.isEmpty ? nil : 0, for: .scrollContent)
         .warmBackground()
         // Пустой экран сам показывает крупный заголовок, поэтому в баре его не дублируем.
         .headerTitle("Проекты", headerVisible: projects.projects.isEmpty || headerVisible)

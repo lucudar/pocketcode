@@ -19,13 +19,14 @@ struct SettingsView: View {
                             Label("По умолчанию", systemImage: "cpu")
                                 .foregroundStyle(.primary)
                                 .lineLimit(1)
-                                .layoutPriority(1)
                             Spacer(minLength: 8)
+                            // Имя модели важнее подписи: обычные имена видны целиком,
+                            // обрезаются только очень длинные, и то посередине.
                             Text(defaultModelLabel)
-                                .font(.subheadline.monospaced())
                                 .foregroundStyle(Color.inkSecondary)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
+                                .layoutPriority(1)
                         }
                     }
                 }
