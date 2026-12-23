@@ -269,7 +269,10 @@ final class RemoteChatModel: ChatController {
         }
         list.removeAll { $0.role == .user && $0.parts.isEmpty }
         let pending = messages.filter { $0.id.hasPrefix("local-") }
-        let serverHasUser = list.count > messages.filter({ !$0.id.hasPrefix("local-") }).count
+        let knownIDs = Set(messages.filter { !$0.id.hasPrefix("local-") }.map(\.id))
+        // Only a new server user acknowledges the optimistic send. Assistant updates
+        // can grow the history without accepting it; removals can keep its size unchanged.
+        let serverHasUser = list.contains { $0.role == .user && !knownIDs.contains($0.id) }
         messages = serverHasUser ? list : list + pending
         updateContextTokens()
     }
