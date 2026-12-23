@@ -4,7 +4,9 @@ import SwiftUI
 /// variables. CI uses it to take simulator screenshots of every main screen.
 ///
 ///     PC_DEMO=1          create demo projects and chats (idempotent)
-///     PC_SCREEN=<name>   chat | empty | sidebar | projects | project | settings | servers
+///     PC_SCREEN=<name>   chat | empty | sidebar | projects | project | settings | interface | servers
+///     PC_COLOR_DEMO=1    on the interface screen, play the colour changes for a screen recording
+///     PC_REDUCE_MOTION=1 colour changes behave as with iOS Reduce Motion on
 @MainActor
 enum DebugLaunch {
     static func run(shell: Shell, router: Router, projects: ProjectStore, settings: SettingsStore) {
@@ -28,6 +30,9 @@ enum DebugLaunch {
             }
         case "settings":
             router.push(.settings)
+        case "interface":
+            router.push(.settings)
+            router.push(.interface)
         case "servers":
             router.push(.servers)
         default:
