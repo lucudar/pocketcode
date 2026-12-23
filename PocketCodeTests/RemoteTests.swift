@@ -58,9 +58,12 @@ final class RemoteTests: XCTestCase {
 
     @MainActor
     private func makeModel() throws -> RemoteChatModel {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [RemoteTestURLProtocol.self]
+        let session = URLSession(configuration: configuration)
         let server = ServerConfig(id: "remote-tests", name: "Test", url: "http://remote-tests.invalid", username: "")
         return RemoteChatModel(
-            api: try XCTUnwrap(OpenCodeAPI(server: server, password: nil)),
+            api: try XCTUnwrap(OpenCodeAPI(server: server, password: nil, session: session)),
             server: server,
             session: OCSession(id: "test-session", title: "Test", updated: Date()),
             settings: SettingsStore()
@@ -70,15 +73,16 @@ final class RemoteTests: XCTestCase {
     @MainActor
     private func reload(_ model: RemoteChatModel, entries: [[String: Any]]) async throws {
         RemoteTestURLProtocol.messages = try JSONSerialization.data(withJSONObject: entries)
-        _ = URLProtocol.registerClass(RemoteTestURLProtocol.self)
-        defer { URLProtocol.unregisterClass(RemoteTestURLProtocol.self) }
+        RemoteTestURLProtocol.requestCount = 0
         await model.reload()
+        XCTAssertEqual(RemoteTestURLProtocol.requestCount, 2, "Both requests must use the isolated mock transport")
         XCTAssertNil(model.errorBanner)
     }
 }
 
 private final class RemoteTestURLProtocol: URLProtocol {
     static var messages = Data()
+    static var requestCount = 0
 
     override class func canInit(with request: URLRequest) -> Bool {
         request.url?.host == "remote-tests.invalid"
@@ -87,6 +91,7 @@ private final class RemoteTestURLProtocol: URLProtocol {
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
+        Self.requestCount += 1
         let data = request.url?.path.hasSuffix("/message") == true ? Self.messages : Data("{}".utf8)
         let response = HTTPURLResponse(url: request.url!, statusCode: 200,
                                        httpVersion: nil, headerFields: ["Content-Type": "application/json"])!

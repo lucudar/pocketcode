@@ -20,8 +20,10 @@ struct OCFileNode: Identifiable, Hashable {
 final class OpenCodeAPI {
     let base: URL
     private let authHeader: String?
+    private let session: URLSession
 
-    init?(server: ServerConfig, password: String?) {
+    init?(server: ServerConfig, password: String?, session: URLSession = .shared) {
+        self.session = session
         var s = server.url.trimmingCharacters(in: .whitespacesAndNewlines)
         if !s.lowercased().hasPrefix("http://") && !s.lowercased().hasPrefix("https://") { s = "http://" + s }
         while s.hasSuffix("/") { s.removeLast() }
@@ -60,7 +62,7 @@ final class OpenCodeAPI {
     @discardableResult
     func json(_ method: String = "GET", _ path: String, query: [String: String] = [:], body: Any? = nil, timeout: TimeInterval = 30) async throws -> JSONValue {
         let req = try makeRequest(method, path, query: query, body: body, timeout: timeout)
-        let (data, response) = try await URLSession.shared.data(for: req)
+        let (data, response) = try await session.data(for: req)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
             if status == 401 { throw LLMError(message: "Сервер требует пароль (401). Укажите его в настройках сервера.") }
@@ -232,7 +234,7 @@ final class OpenCodeAPI {
                 do {
                     var req = try self.makeRequest("GET", "event", timeout: 3600)
                     req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-                    let (bytes, response) = try await URLSession.shared.bytes(for: req)
+                    let (bytes, response) = try await self.session.bytes(for: req)
                     let status = (response as? HTTPURLResponse)?.statusCode ?? 0
                     guard (200..<300).contains(status) else {
                         throw LLMError(message: "Поток событий недоступен (HTTP \(status))")
