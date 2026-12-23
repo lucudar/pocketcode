@@ -25,7 +25,9 @@ enum ColorTransition {
     private static var overlay: OverlayWindow?
 
     /// Applies `change` and animates it from `point` (window coordinates; `nil` means the centre).
-    static func run(from point: CGPoint?, animated: Bool = true, _ change: () -> Void) {
+    /// `style` is the light / dark look the change switches to (`.unspecified` for the system's),
+    /// or `nil` when the change keeps the current one.
+    static func run(from point: CGPoint?, style: UIUserInterfaceStyle? = nil, animated: Bool = true, _ change: () -> Void) {
         guard animated,
               let window = appWindow(),
               let snapshot = window.snapshotView(afterScreenUpdates: false)
@@ -43,16 +45,65 @@ enum ColorTransition {
         layer.addSubview(snapshot)
         // Under the snapshots still animating: their circles keep growing over this one.
         overlay.root.insertSubview(layer, at: 0)
+        let center = origin(point, in: layer.bounds)
 
-        // The new colours appear underneath in one step; the circle is the only motion.
+        guard let style else {
+            // The new colours appear underneath in one step; the circle is the only motion.
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) { change() }
+            start(layer, from: center, statusBar: nil)
+            return
+        }
+
+        // Light <-> dark: the system's own views (glass fields and buttons, the navigation bar and
+        // its title) would fade to the new look on their own over about 0.4 s, inside a circle
+        // that already shows the new colours. So the switch happens with UIKit animations off, the
+        // fades the system still starts are settled at once, and the circle starts only once the
+        // app below has the new look everywhere. The status bar flips as the circle reaches it.
+        let target = resolved(style, in: window)
+        let wasEnabled = UIView.areAnimationsEnabled
+        UIView.setAnimationsEnabled(false)
         var transaction = Transaction()
         transaction.disablesAnimations = true
         withTransaction(transaction) { change() }
+        AppearanceSettler(window: window, target: target, restoreAnimations: wasEnabled) {
+            start(layer, from: center, statusBar: target)
+        }.begin()
+    }
 
+    /// The light / dark look `style` gives in `window`'s screen (`.unspecified` follows the system).
+    private static func resolved(_ style: UIUserInterfaceStyle, in window: UIWindow) -> UIUserInterfaceStyle {
+        if style != .unspecified { return style }
+        let system = (window.windowScene?.screen ?? UIScreen.main).traitCollection.userInterfaceStyle
+        return system == .unspecified ? .light : system
+    }
+
+    private static func start(_ layer: UIView, from center: CGPoint, statusBar style: UIUserInterfaceStyle?) {
         if reduceMotion {
             fade(layer)
+            if let style { flipStatusBar(to: style, after: fadeDuration / 2) }
         } else {
-            reveal(layer, from: origin(point, in: layer.bounds))
+            reveal(layer, from: center)
+            if let style, let window = layer.window {
+                let bar = window.windowScene?.statusBarManager?.statusBarFrame ?? .zero
+                let point = CGPoint(x: bar.isEmpty ? layer.bounds.midX : bar.midX, y: bar.isEmpty ? 0 : bar.midY)
+                let progress = hypot(point.x - center.x, point.y - center.y) / (coverRadius(from: center, in: layer.bounds) + 2)
+                flipStatusBar(to: style, after: revealDuration * easedTime(forProgress: progress))
+            }
+        }
+    }
+
+    /// Shows the status bar in `style` after `delay`, without the system's fade.
+    private static func flipStatusBar(to style: UIUserInterfaceStyle, after delay: TimeInterval) {
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: UInt64(max(delay, 0) * 1_000_000_000))
+            guard let overlay else { return }
+            UIView.performWithoutAnimation {
+                overlay.overrideUserInterfaceStyle = style
+                overlay.controller.statusBarStyle = style == .dark ? .lightContent : .darkContent
+                overlay.controller.setNeedsStatusBarAppearanceUpdate()
+            }
         }
     }
 
@@ -93,6 +144,25 @@ enum ColorTransition {
         return path
     }
 
+    /// The share of the reveal's time at which the circle has covered `progress` of its radius,
+    /// following the reveal's timing curve.
+    nonisolated static func easedTime(forProgress progress: CGFloat) -> Double {
+        let p = Double(min(max(progress, 0), 1))
+        let (x1, y1, x2, y2) = timing
+        func bezier(_ s: Double, _ a: Double, _ b: Double) -> Double {
+            3 * (1 - s) * (1 - s) * s * a + 3 * (1 - s) * s * s * b + s * s * s
+        }
+        var low = 0.0, high = 1.0
+        for _ in 0..<40 {
+            let mid = (low + high) / 2
+            if bezier(mid, y1, y2) < p { low = mid } else { high = mid }
+        }
+        return bezier((low + high) / 2, x1, x2)
+    }
+
+    /// The reveal's timing curve: starts briskly at the finger and settles softly at the edges.
+    nonisolated static let timing: (Double, Double, Double, Double) = (0.32, 0.0, 0.18, 1.0)
+
     // MARK: Animations
 
     private static func reveal(_ view: UIView, from center: CGPoint) {
@@ -109,8 +179,9 @@ enum ColorTransition {
         grow.fromValue = holePath(bounds, center: center, radius: 0.5)
         grow.toValue = mask.path
         grow.duration = revealDuration
-        // Starts briskly at the finger and settles softly at the edges.
-        grow.timingFunction = CAMediaTimingFunction(controlPoints: 0.32, 0.0, 0.18, 1.0)
+        grow.timingFunction = CAMediaTimingFunction(
+            controlPoints: Float(timing.0), Float(timing.1), Float(timing.2), Float(timing.3)
+        )
 
         CATransaction.begin()
         CATransaction.setCompletionBlock { finish(view) }
@@ -129,7 +200,7 @@ enum ColorTransition {
     private static func finish(_ view: UIView) {
         view.removeFromSuperview()
         guard let overlay, overlay.root.subviews.isEmpty else { return }
-        overlay.isHidden = true
+        UIView.performWithoutAnimation { overlay.isHidden = true }
         self.overlay = nil
     }
 
@@ -171,6 +242,98 @@ enum ColorTransition {
         made.isHidden = false
         overlay = made
         return made
+    }
+}
+
+/// Holds a light / dark switch until the app shows the new look everywhere: waits, frame by
+/// frame, for the window to take the new style (at most a few frames), settles the fades the
+/// system starts for it, then calls `ready`, and keeps settling briefly after.
+@MainActor
+private final class AppearanceSettler: NSObject {
+    private weak var window: UIWindow?
+    private let target: UIUserInterfaceStyle
+    private let restoreAnimations: Bool
+    private var ready: (() -> Void)?
+    private var link: CADisplayLink?
+    private var retained: AppearanceSettler?
+    private var began: CFTimeInterval = 0
+    private var switchedAt: CFTimeInterval?
+
+    /// Longest wait for the switch before the circle starts anyway.
+    private static let maxWait: CFTimeInterval = 0.25
+    /// How long fades started by the switch keep being settled.
+    private static let settleFor: CFTimeInterval = 0.45
+
+    init(window: UIWindow, target: UIUserInterfaceStyle, restoreAnimations: Bool, ready: @escaping () -> Void) {
+        self.window = window
+        self.target = target
+        self.restoreAnimations = restoreAnimations
+        self.ready = ready
+        super.init()
+    }
+
+    func begin() {
+        retained = self
+        began = CACurrentMediaTime()
+        let link = CADisplayLink(target: self, selector: #selector(tick))
+        link.add(to: .main, forMode: .common)
+        self.link = link
+    }
+
+    @objc private func tick() {
+        let now = CACurrentMediaTime()
+        guard let window else { return end() }
+        window.layoutIfNeeded()
+        Self.settle(window.layer)
+
+        guard let switchedAt else {
+            if window.traitCollection.userInterfaceStyle == target || now - began > Self.maxWait {
+                // One more frame with UIKit animations off, so every view catches up, then go.
+                switchedAt = now
+            }
+            return
+        }
+        if let ready {
+            if restoreAnimations { UIView.setAnimationsEnabled(true) }
+            self.ready = nil
+            ready()
+        }
+        if now - switchedAt > Self.settleFor { end() }
+    }
+
+    private func end() {
+        link?.invalidate()
+        link = nil
+        if let ready {
+            if restoreAnimations { UIView.setAnimationsEnabled(true) }
+            self.ready = nil
+            ready()
+        }
+        retained = nil
+    }
+
+    /// Jumps the one-off appearance animations in `layer`'s tree to their end. Movement (position,
+    /// size, transforms) and repeating animations such as spinners are left alone.
+    private static func settle(_ layer: CALayer) {
+        for key in layer.animationKeys() ?? [] {
+            if let animation = layer.animation(forKey: key), isAppearance(animation) {
+                layer.removeAnimation(forKey: key)
+            }
+        }
+        layer.sublayers?.forEach(settle)
+    }
+
+    private static func isAppearance(_ animation: CAAnimation) -> Bool {
+        if animation.repeatCount > 1 || animation.repeatCount == .infinity || animation.repeatDuration > 0 || animation.autoreverses {
+            return false
+        }
+        if animation is CATransition { return true }
+        if let group = animation as? CAAnimationGroup {
+            return (group.animations ?? []).allSatisfy(isAppearance)
+        }
+        guard let path = (animation as? CAPropertyAnimation)?.keyPath else { return false }
+        let geometry = ["position", "bounds", "transform", "anchorPoint", "frame", "sublayerTransform", "zPosition", "cornerRadius"]
+        return !geometry.contains { path.hasPrefix($0) }
     }
 }
 

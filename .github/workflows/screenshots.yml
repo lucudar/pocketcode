@@ -79,12 +79,13 @@ jobs:
           xcrun simctl ui "$DEVICE" appearance dark
           for motion in full reduced; do
             REDUCE=0; [ "$motion" = reduced ] && REDUCE=1
-            xcrun simctl io "$DEVICE" recordVideo --codec=h264 --force "shots/colors-$motion.mp4" &
-            REC=$!
-            sleep 2
+            # Launch first, so the recording opens on the interface screen (the demo waits 3.5 s).
             SIMCTL_CHILD_PC_DEMO=1 SIMCTL_CHILD_PC_SCREEN=interface SIMCTL_CHILD_PC_COLOR_DEMO=1 SIMCTL_CHILD_PC_REDUCE_MOTION=$REDUCE \
               xcrun simctl launch --terminate-running-process "$DEVICE" com.pocketcode.app
-            sleep 26
+            sleep 1.5
+            xcrun simctl io "$DEVICE" recordVideo --codec=h264 --force "shots/colors-$motion.mp4" &
+            REC=$!
+            sleep 23
             kill -INT "$REC"
             wait "$REC" || true
           done

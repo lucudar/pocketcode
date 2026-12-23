@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// Settings → Interface: every knob of how the app looks, with a live preview on top.
 struct InterfaceSettingsView: View {
@@ -216,7 +217,7 @@ struct InterfaceSettingsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .confirmationDialog("Вернуть оформление по умолчанию?", isPresented: $confirmReset, titleVisibility: .visible) {
             Button("Сбросить", role: .destructive) {
-                recolor(from: origins.center("reset")) {
+                recolor(from: origins.center("reset"), appearance: .system) {
                     settings.ui = InterfacePrefs()
                     settings.accent = .blue
                     settings.appearance = .system
@@ -232,8 +233,11 @@ struct InterfaceSettingsView: View {
     // MARK: Colour changes
 
     /// Every colour change spreads from the control that made it (see ColorTransition).
-    private func recolor(from point: CGPoint?, _ change: () -> Void) {
-        ColorTransition.run(from: point, animated: settings.ui.animations, change)
+    /// `appearance` is the theme the change switches to, if it switches one.
+    private func recolor(from point: CGPoint?, appearance: AppearanceChoice? = nil, _ change: () -> Void) {
+        let style = appearance.flatMap { $0 == settings.appearance ? nil : $0 }
+            .map { $0.colorScheme.map(UIUserInterfaceStyle.init) ?? .unspecified }
+        ColorTransition.run(from: point, style: style, animated: settings.ui.animations, change)
     }
 
     private func setAccent(_ choice: AccentChoice) {
@@ -252,7 +256,7 @@ struct InterfaceSettingsView: View {
         guard choice != settings.appearance else { return }
         let all = AppearanceChoice.allCases
         let point = ColorTransition.segmentCenter(in: origins.frames["theme"], index: all.firstIndex(of: choice) ?? 0, count: all.count)
-        recolor(from: point) { settings.appearance = choice }
+        recolor(from: point, appearance: choice) { settings.appearance = choice }
     }
 
     #if DEBUG
@@ -266,7 +270,7 @@ struct InterfaceSettingsView: View {
         settings.appearance = .dark
         settings.accent = .blue
         settings.ui.tone = .navy
-        await pause(2.5)
+        await pause(3.5)
         setAccent(.pink); await pause(1.6)
         setAccent(.teal); await pause(1.6)
         setTone(.graphite); await pause(1.6)

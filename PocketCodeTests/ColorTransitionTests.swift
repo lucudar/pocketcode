@@ -60,4 +60,19 @@ final class ColorTransitionTests: XCTestCase {
         path.applyWithBlock { kinds.append($0.pointee.type.rawValue) }
         return kinds
     }
+
+    func testEasedTimeFollowsTheRevealCurve() {
+        XCTAssertEqual(ColorTransition.easedTime(forProgress: 0), 0, accuracy: 0.001)
+        XCTAssertEqual(ColorTransition.easedTime(forProgress: 1), 1, accuracy: 0.001)
+        // The circle starts briskly: half the radius is covered well before half the time.
+        let half = ColorTransition.easedTime(forProgress: 0.5)
+        XCTAssertLessThan(half, 0.5)
+        XCTAssertGreaterThan(half, 0)
+        var last = 0.0
+        for step in 1...20 {
+            let time = ColorTransition.easedTime(forProgress: CGFloat(step) / 20)
+            XCTAssertGreaterThanOrEqual(time, last)
+            last = time
+        }
+    }
 }
