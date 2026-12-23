@@ -138,17 +138,23 @@ struct CodeFileView: View {
     var body: some View {
         let lineCount = max(1, text.components(separatedBy: "\n").count)
         let numbers = (1...lineCount).map { String($0) }.joined(separator: "\n")
-        ScrollView([.vertical, .horizontal]) {
-            HStack(alignment: .top, spacing: 14) {
-                Text(numbers)
-                    .foregroundStyle(.tertiary)
-                    .multilineTextAlignment(.trailing)
-                Text(highlighted ?? AttributedString(text))
-                    .textSelection(.enabled)
+        GeometryReader { viewport in
+            ScrollView([.vertical, .horizontal]) {
+                HStack(alignment: .top, spacing: 14) {
+                    Text(numbers)
+                        .foregroundStyle(.tertiary)
+                        .multilineTextAlignment(.trailing)
+                    Text(highlighted ?? AttributedString(text))
+                        .textSelection(.enabled)
+                }
+                .font(.system(size: fontSize, design: .monospaced))
+                .lineSpacing(3)
+                .fixedSize(horizontal: true, vertical: true)
+                .padding(16)
+                // Fill a small file's viewport without constraining a large file.
+                .frame(minWidth: viewport.size.width, minHeight: viewport.size.height,
+                       alignment: .topLeading)
             }
-            .font(.system(size: fontSize, design: .monospaced))
-            .lineSpacing(3)
-            .padding(16)
         }
         .background(Color.codeBackground)
         .task(id: text) {
