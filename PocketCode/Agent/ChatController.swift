@@ -453,6 +453,10 @@ final class LocalChatModel: ChatController {
     }
 
     private func startAgent() {
+        // Reserve the run before yielding to the Task: a second send/rewind must not
+        // start another agent against the same messages and files in this gap.
+        guard !isRunning else { return }
+        isRunning = true
         task = Task { [weak self] in
             await self?.runAgent()
         }
@@ -873,13 +877,12 @@ final class LocalChatModel: ChatController {
     }
 
     private func runAgent() async {
-        guard let resolved = settings.resolve(model) else { return }
-        isRunning = true
         defer {
             retryNote = nil
             isRunning = false
             persist()
         }
+        guard !Task.isCancelled, let resolved = settings.resolve(model) else { return }
         let ctx = await makeContext(resolved)
         var failures = 0
         var compactedForOverflow = false
