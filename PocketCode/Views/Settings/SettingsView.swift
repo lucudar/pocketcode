@@ -63,6 +63,7 @@ struct SettingsView: View {
                                     Text(server.url).font(.caption.monospaced()).foregroundStyle(.secondary)
                                 }
                             }
+                            .wholePointHeight()
                         }
                     }
                     .onDelete { offsets in
@@ -128,6 +129,7 @@ struct SettingsView: View {
                                     Text(host.address).font(.caption.monospaced()).foregroundStyle(.secondary)
                                 }
                             }
+                            .wholePointHeight()
                         }
                     }
                     .onDelete { offsets in
@@ -156,6 +158,7 @@ struct SettingsView: View {
                                     Text("Выкл").font(.caption).foregroundStyle(.secondary)
                                 }
                             }
+                            .wholePointHeight()
                         }
                     }
                     .onDelete { offsets in
@@ -286,6 +289,7 @@ struct ProviderRow: View {
                     .accessibilityLabel("Ключ API не задан")
             }
         }
+        .wholePointHeight()
     }
 }
 
