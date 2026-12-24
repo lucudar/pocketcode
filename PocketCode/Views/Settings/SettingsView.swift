@@ -12,6 +12,7 @@ struct SettingsView: View {
     @State private var editingSSH: SSHHostConfig?
 
     var body: some View {
+            ScrollViewReader { proxy in
             NavyForm {
                 Section("Модель") {
                     Button { showModelPicker = true } label: {
@@ -47,6 +48,7 @@ struct SettingsView: View {
                     Button { newProvider = ProviderConfig.custom() } label: {
                         Label("Добавить провайдера", systemImage: "plus.circle.fill")
                     }
+                    .id("providers")
                 } header: {
                     Text("Провайдеры")
                 } footer: {
@@ -82,6 +84,7 @@ struct SettingsView: View {
                     } label: {
                         Label("Окно контекста", systemImage: "rectangle.stack")
                     }
+                    .id("agent")
                     Toggle(isOn: $settings.autoCompact) {
                         Label("Автосжатие контекста", systemImage: "arrow.down.right.and.arrow.up.left")
                     }
@@ -106,6 +109,7 @@ struct SettingsView: View {
                     Toggle(isOn: $settings.backgroundMode) {
                         Label("Работать в фоне", systemImage: "moon.zzz")
                     }
+                    .id("background")
                     Toggle(isOn: $settings.liveActivities) {
                         Label("Dynamic Island", systemImage: "capsule.inset.filled")
                     }
@@ -136,6 +140,7 @@ struct SettingsView: View {
                     Button { editingSSH = SSHHostConfig(name: "Мой сервер", host: "") } label: {
                         Label("Добавить сервер", systemImage: "plus.circle.fill")
                     }
+                    .id("connections")
                 } header: {
                     Text("Серверы (SSH)")
                 } footer: {
@@ -205,7 +210,7 @@ struct SettingsView: View {
 
                 Section {
                     HStack {
-                        Text("Версия")
+                        Text("Версия").id("about")
                         Spacer()
                         Text(appVersion).foregroundStyle(.secondary)
                     }
@@ -217,6 +222,8 @@ struct SettingsView: View {
                         .frame(maxWidth: .infinity)
                         .padding(.top, 8)
                 }
+            }
+            .task { await BeforeShots.scroll(proxy) }
             }
             .warmBackground()
             .navigationTitle("Настройки")

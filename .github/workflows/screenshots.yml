@@ -1,7 +1,6 @@
 name: UI screenshots
 
 on:
-  pull_request:
   workflow_dispatch:
 
 jobs:
@@ -63,31 +62,13 @@ jobs:
           mkdir -p shots
           for mode in dark light; do
             xcrun simctl ui "$DEVICE" appearance $mode
-            for screen in chat empty sidebar projects project settings editor editor-find github-diff search; do
-              SIMCTL_CHILD_PC_DEMO=1 SIMCTL_CHILD_PC_SCREEN=$screen \
+            for spec in settings:none settings:providers settings:agent settings:connections settings:background settings:about interface:none interface:interface-text interface:interface-chat interface:interface-sidebar; do
+              screen=${spec%%:*}; scroll=${spec#*:}; name=$screen; [ "$scroll" != none ] && name=$scroll
+              SIMCTL_CHILD_PC_DEMO=1 SIMCTL_CHILD_PC_SCREEN=$screen SIMCTL_CHILD_PC_SCROLL=$scroll \
                 xcrun simctl launch --terminate-running-process "$DEVICE" com.pocketcode.app
-              sleep 7
-              xcrun simctl io "$DEVICE" screenshot "shots/$mode-$screen.png"
+              sleep 8
+              xcrun simctl io "$DEVICE" screenshot "shots/$mode-$name.png"
             done
-          done
-          ls -la shots
-
-      # Settings → Interface plays accents, dark tones and the light / dark switch by itself
-      # (PC_COLOR_DEMO, Debug builds only): once with full motion, once as with Reduce Motion on.
-      - name: Record colour changes
-        run: |
-          xcrun simctl ui "$DEVICE" appearance dark
-          for motion in full reduced; do
-            REDUCE=0; [ "$motion" = reduced ] && REDUCE=1
-            # Launch first, so the recording opens on the interface screen (the demo waits 3.5 s).
-            SIMCTL_CHILD_PC_DEMO=1 SIMCTL_CHILD_PC_SCREEN=interface SIMCTL_CHILD_PC_COLOR_DEMO=1 SIMCTL_CHILD_PC_REDUCE_MOTION=$REDUCE \
-              xcrun simctl launch --terminate-running-process "$DEVICE" com.pocketcode.app
-            sleep 1.5
-            xcrun simctl io "$DEVICE" recordVideo --codec=h264 --force "shots/colors-$motion.mp4" &
-            REC=$!
-            sleep 23
-            kill -INT "$REC"
-            wait "$REC" || true
           done
           ls -la shots
 

@@ -8,6 +8,7 @@ struct InterfaceSettingsView: View {
     @State private var origins = ColorOrigins()
 
     var body: some View {
+        ScrollViewReader { proxy in
         NavyForm {
             Section {
                 InterfacePreview()
@@ -99,6 +100,7 @@ struct InterfaceSettingsView: View {
                 } label: {
                     Label("Размер интерфейса", systemImage: "textformat.size")
                 }
+                .id("interface-text")
                 Picker(selection: $settings.ui.chatScale) {
                     ForEach(TextScale.allCases) { Text($0.title).tag($0) }
                 } label: {
@@ -147,6 +149,7 @@ struct InterfaceSettingsView: View {
                 } label: {
                     Label("Плотность", systemImage: "rectangle.compress.vertical")
                 }
+                .id("interface-chat")
                 Picker(selection: $settings.ui.userBubble) {
                     ForEach(UserBubbleStyle.allCases) { Text($0.title).tag($0) }
                 } label: {
@@ -188,6 +191,7 @@ struct InterfaceSettingsView: View {
                 Toggle(isOn: $settings.ui.groupSidebar) {
                     Label("Группировать чаты по проектам", systemImage: "folder")
                 }
+                .id("interface-sidebar")
                 Toggle(isOn: $settings.ui.sidebarCounts) {
                     Label("Число чатов у проекта", systemImage: "number")
                 }
@@ -211,6 +215,8 @@ struct InterfaceSettingsView: View {
                 }
                 .colorOrigin("reset", in: origins)
             }
+        }
+        .task { await BeforeShots.scroll(proxy) }
         }
         .navigationTitle("Интерфейс")
         .navBarBackground()
