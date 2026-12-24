@@ -1,3 +1,4 @@
+import Combine
 import XCTest
 @testable import PocketCode
 
@@ -16,6 +17,55 @@ final class SettingsSummaryTests: XCTestCase {
         XCTAssertEqual(SettingsSummary.missingKeys(providers) { keys[$0] ?? nil }, 2)
         XCTAssertEqual(SettingsSummary.missingKeys(providers) { _ in "sk" }, 0)
         XCTAssertEqual(SettingsSummary.missingKeys([]) { _ in nil }, 0)
+    }
+
+    func testLocalServerWithoutKeyIsNotMissingOne() {
+        var local = provider("ollama", "Ollama")
+        for url in ["http://localhost:11434/v1", "http://192.168.1.5:11434/v1", " http://my-mac.local:1234/v1 ", "http://[::1]:8080/v1",
+                    "http://100.101.102.103:11434/v1", "https://my-mac.tail1234.ts.net/v1"] {
+            local.baseURL = url
+            XCTAssertFalse(local.expectsKey, url)
+            XCTAssertFalse(SettingsSummary.isKeyMissing(local, key: nil), url)
+        }
+        var hosted = provider("openai", "OpenAI")
+        for url in ["https://api.openai.com/v1", "https://openrouter.ai/api/v1", "https://", ""] {
+            hosted.baseURL = url
+            XCTAssertTrue(SettingsSummary.isKeyMissing(hosted, key: nil), url)
+            XCTAssertTrue(SettingsSummary.isKeyMissing(hosted, key: ""), url)
+            XCTAssertFalse(SettingsSummary.isKeyMissing(hosted, key: "sk"), url)
+        }
+        XCTAssertEqual(SettingsSummary.missingKeys([local, hosted]) { _ in nil }, 1)
+    }
+
+    /// Only the key changes, the provider itself does not: the settings screens still have to redraw.
+    @MainActor
+    func testChangingOnlyTheKeyNotifiesTheSettingsScreens() {
+        let store = SettingsStore()
+        let id = "test-\(UUID().uuidString)"
+        defer { store.setAPIKey("", for: id) }
+        var updates = 0
+        let observer = store.objectWillChange.sink { updates += 1 }
+        defer { observer.cancel() }
+
+        store.setAPIKey(" sk-1 ", for: id)
+        XCTAssertEqual(updates, 1)
+        XCTAssertEqual(store.apiKey(for: id), "sk-1")
+        store.setAPIKey("sk-1", for: id)
+        XCTAssertEqual(updates, 1, "The same key is not a change")
+        store.setAPIKey("", for: id)
+        XCTAssertEqual(updates, 2)
+        XCTAssertNil(store.apiKey(for: id))
+    }
+
+    func testConnectionsCountTheGitHubToken() {
+        func value(_ servers: Int, _ ssh: Int, _ mcp: Int, _ token: String) -> String {
+            SettingsSummary.connections(servers: servers, sshHosts: ssh, mcpServers: mcp, githubToken: token)
+        }
+        XCTAssertEqual(value(0, 0, 0, ""), "Нет")
+        XCTAssertEqual(value(0, 0, 0, " \n"), "Нет")
+        XCTAssertEqual(value(0, 0, 0, "ghp_x"), "1")
+        XCTAssertEqual(value(1, 2, 1, "ghp_x"), "5")
+        XCTAssertEqual(value(1, 2, 1, ""), "4")
     }
 
     func testProvidersValue() {

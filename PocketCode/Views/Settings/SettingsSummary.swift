@@ -16,9 +16,20 @@ enum SettingsSummary {
         tokens == 0 ? "Авто" : Fmt.tokens(tokens).replacingOccurrences(of: ".0", with: "")
     }
 
-    /// How many providers have no API key yet.
+    /// The provider needs an API key and has none. Local servers without a key are fine.
+    static func isKeyMissing(_ provider: ProviderConfig, key: String?) -> Bool {
+        provider.expectsKey && (key ?? "").isEmpty
+    }
+
+    /// How many providers still need an API key.
     static func missingKeys(_ providers: [ProviderConfig], key: (String) -> String?) -> Int {
-        providers.filter { (key($0.id) ?? "").isEmpty }.count
+        providers.filter { isKeyMissing($0, key: key($0.id)) }.count
+    }
+
+    /// Everything set up on the connections screen: computers, SSH servers, MCP servers and the GitHub token.
+    static func connections(servers: Int, sshHosts: Int, mcpServers: Int, githubToken: String) -> String {
+        let hasToken = !githubToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return count(servers + sshHosts + mcpServers + (hasToken ? 1 : 0))
     }
 
     /// The only provider's name, how many there are, or "Нет".

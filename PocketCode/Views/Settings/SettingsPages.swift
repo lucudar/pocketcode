@@ -33,7 +33,7 @@ struct ProvidersSettingsView: View {
                     NavigationLink {
                         ProviderEditView(provider: provider, isNew: false)
                     } label: {
-                        ProviderRow(provider: provider, hasKey: !(settings.apiKey(for: provider.id) ?? "").isEmpty)
+                        ProviderRow(provider: provider, keyMissing: SettingsSummary.isKeyMissing(provider, key: settings.apiKey(for: provider.id)))
                     }
                 }
                 .onDelete { offsets in

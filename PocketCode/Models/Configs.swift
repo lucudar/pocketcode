@@ -36,6 +36,15 @@ extension ProviderConfig {
             presetID: nil
         )
     }
+
+    /// Hosted APIs need a key. A server on this device, in the local network or in Tailscale (Ollama,
+    /// LM Studio) usually works without one, so an empty key there is not a problem to point out.
+    var expectsKey: Bool {
+        guard let host = URL(string: baseURL.trimmingCharacters(in: .whitespacesAndNewlines))?.host, !host.isEmpty else {
+            return true
+        }
+        return !WorkspaceTools.isPrivateHost(host) && !host.lowercased().hasSuffix(".ts.net")
+    }
 }
 
 /// A named system prompt. Several can be kept; one is the default and any chat can pick another.

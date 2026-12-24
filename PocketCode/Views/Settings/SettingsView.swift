@@ -37,7 +37,12 @@ struct SettingsView: View {
                 Section {
                     NavigationLink(value: Route.settingsPage(.connections)) {
                         SettingsRow(title: "Подключения", symbol: "point.3.connected.trianglepath.dotted") {
-                            Text(SettingsSummary.count(settings.servers.count + settings.sshHosts.count + settings.mcpServers.count))
+                            Text(SettingsSummary.connections(
+                                servers: settings.servers.count,
+                                sshHosts: settings.sshHosts.count,
+                                mcpServers: settings.mcpServers.count,
+                                githubToken: settings.githubToken
+                            ))
                         }
                     }
                 }
@@ -115,7 +120,7 @@ struct SettingsRow<Value: View>: View {
 
 struct ProviderRow: View {
     let provider: ProviderConfig
-    let hasKey: Bool
+    let keyMissing: Bool
 
     var body: some View {
         HStack(spacing: 12) {
@@ -127,7 +132,7 @@ struct ProviderRow: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
-            if !hasKey {
+            if keyMissing {
                 StatusChip(text: "Нет ключа", tint: .statusPending)
                     .accessibilityLabel("Ключ API не задан")
             }
