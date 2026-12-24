@@ -20,9 +20,21 @@ private struct GlassSurface<S: Shape>: ViewModifier {
         if ui.glass {
             #if compiler(>=6.2)
             if #available(iOS 26.0, *) {
-                content
-                    .background { if tint == nil { GlassVeilFill(shape: shape, color: fallback) } }
-                    .glassEffect(glass, in: shape)
+                if interactive {
+                    // Touch response needs the glass to wrap the control. Only the chat's
+                    // "down" button is interactive, and it is not on screen during a colour change.
+                    content.glassEffect(glass, in: shape)
+                } else {
+                    // The glass is a sibling behind the content, not a wrapper: the text and icons
+                    // on it switch colour at once, and the flat cover (GlassVeil) above the glass
+                    // hides the glass's own slow light / dark change.
+                    content.background {
+                        ZStack {
+                            Color.clear.glassEffect(glass, in: shape)
+                            if tint == nil { GlassVeilFill(shape: shape, color: fallback) }
+                        }
+                    }
+                }
             } else {
                 frosted(content)
             }
