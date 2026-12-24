@@ -276,8 +276,7 @@ struct SidebarView: View {
         query + shell.recents.map { "\($0.id):\($0.updatedAt.timeIntervalSince1970)" }.joined(separator: "|")
     }
 
-    /// Folder names of collapsed projects ("" is the chats without a project), one per line.
-    @AppStorage("pocketcode.sidebar.collapsed") private var collapsedRaw = ""
+    private var collapseState = SidebarCollapseState()
     /// Projects showing all their chats instead of the first few.
     @State private var showAll: Set<String> = []
     @State private var alert: SidebarAlert?
@@ -288,24 +287,17 @@ struct SidebarView: View {
 
     private static let previewCount = 5
 
-    private var collapsed: Set<String> {
-        Set(collapsedRaw.split(separator: "\n").map(String.init))
-    }
-
     private func groupKey(_ project: Project) -> String {
         project.isGeneral ? "" : project.name
     }
 
     private func isCollapsed(_ project: Project) -> Bool {
-        collapsed.contains(groupKey(project))
+        collapseState.isCollapsed(projectName: project.isGeneral ? nil : project.name)
     }
 
     private func toggle(_ project: Project) {
-        var set = collapsed
-        let key = groupKey(project)
-        if set.contains(key) { set.remove(key) } else { set.insert(key) }
         withAnimation(.snappy(duration: 0.25)) {
-            collapsedRaw = set.sorted().joined(separator: "\n")
+            collapseState.toggle(projectName: project.isGeneral ? nil : project.name)
         }
         Haptics.selection()
     }
@@ -315,12 +307,8 @@ struct SidebarView: View {
     }
 
     private func setAllCollapsed(_ value: Bool) {
-        var set = collapsed
-        for project in projects.projects {
-            if value { set.insert(groupKey(project)) } else { set.remove(groupKey(project)) }
-        }
         withAnimation(.snappy(duration: 0.25)) {
-            collapsedRaw = set.sorted().joined(separator: "\n")
+            collapseState.setProjectsCollapsed(value, names: projects.projects.map(\.name))
         }
         Haptics.selection()
     }
@@ -395,9 +383,11 @@ struct SidebarView: View {
                     } else if ui.groupSidebar {
                         groupedContent
                     } else {
-                        sectionHeader("Чаты")
-                        if shell.recents.isEmpty { emptyHint("Здесь появятся ваши чаты") }
-                        ForEach(shell.recents) { chat in chatRow(chat, nested: false) }
+                        chatsHeader
+                        if !isCollapsed(Workspace.general) {
+                            if shell.recents.isEmpty { emptyHint("Здесь появятся ваши чаты") }
+                            ForEach(shell.recents) { chat in chatRow(chat, nested: false) }
+                        }
                     }
                 }
                 .padding(.horizontal, 8)
@@ -421,10 +411,6 @@ struct SidebarView: View {
                     Text("Настройки")
                         .font(.subheadline)
                     Spacer()
-                    Text(settings.resolve(settings.defaultModel)?.ref.short ?? "")
-                        .font(.caption.monospaced())
-                        .foregroundStyle(Color.inkTertiary)
-                        .lineLimit(1)
                 }
                 .foregroundStyle(Color.ink)
                 .padding(.horizontal, 16)
@@ -518,6 +504,15 @@ struct SidebarView: View {
         }
 
         let general = chats(in: Workspace.general)
+        chatsHeader
+
+        if !isCollapsed(Workspace.general) {
+            if general.isEmpty { emptyHint("Чаты без проекта появятся здесь") }
+            ForEach(general) { chat in chatRow(chat, nested: false) }
+        }
+    }
+
+    private var chatsHeader: some View {
         HStack(spacing: 2) {
             Button { toggle(Workspace.general) } label: {
                 HStack(spacing: 6) {
@@ -531,6 +526,10 @@ struct SidebarView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("Чаты")
+            .accessibilityValue(isCollapsed(Workspace.general) ? "Свёрнуто" : "Развёрнуто")
+            .accessibilityHint(isCollapsed(Workspace.general) ? "Развернуть список чатов" : "Свернуть список чатов")
+            .accessibilityIdentifier("sidebar.chats.toggle")
             headerButton("square.and.pencil", label: "Новый чат") { shell.newChat(in: Workspace.general) }
         }
         .padding(.leading, 12)
@@ -538,10 +537,6 @@ struct SidebarView: View {
         .padding(.top, 18)
         .padding(.bottom, 2)
 
-        if !isCollapsed(Workspace.general) {
-            if general.isEmpty { emptyHint("Чаты без проекта появятся здесь") }
-            ForEach(general) { chat in chatRow(chat, nested: false) }
-        }
     }
 
     @ViewBuilder
