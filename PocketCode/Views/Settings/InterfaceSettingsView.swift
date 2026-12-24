@@ -9,6 +9,7 @@ struct InterfaceSettingsView: View {
     @State private var origins = ColorOrigins()
 
     var body: some View {
+        ScrollViewReader { proxy in
         NavyForm {
             Section {
                 InterfacePreview()
@@ -90,6 +91,7 @@ struct InterfaceSettingsView: View {
                         Text(settings.ui.uiScale.title)
                     }
                 }
+                .id("interface-links")
                 NavigationLink(value: Route.settingsPage(.interfaceChat)) {
                     SettingsRow(title: "Чат и поле ввода", symbol: "text.bubble") {
                         Text(settings.ui.density.title)
@@ -124,6 +126,8 @@ struct InterfaceSettingsView: View {
                 }
                 .colorOrigin("reset", in: origins)
             }
+        }
+        .task { await BeforeShots.scroll(proxy) }
         }
         .navigationTitle("Интерфейс")
         .navBarBackground()

@@ -1,7 +1,6 @@
 name: UI screenshots
 
 on:
-  pull_request:
   workflow_dispatch:
 
 jobs:
@@ -63,8 +62,8 @@ jobs:
           mkdir -p shots
           for mode in dark light; do
             xcrun simctl ui "$DEVICE" appearance $mode
-            for screen in chat empty sidebar projects project settings providers agent prompts connections background about interface interface-text interface-chat interface-sidebar editor editor-find github-diff search; do
-              SIMCTL_CHILD_PC_DEMO=1 SIMCTL_CHILD_PC_SCREEN=$screen \
+            for screen in interface settings about; do
+              SIMCTL_CHILD_PC_DEMO=1 SIMCTL_CHILD_PC_SCREEN=$screen SIMCTL_CHILD_PC_SCROLL=$([ $screen = interface ] && echo interface-links) \
                 xcrun simctl launch --terminate-running-process "$DEVICE" com.pocketcode.app
               sleep 7
               xcrun simctl io "$DEVICE" screenshot "shots/$mode-$screen.png"
