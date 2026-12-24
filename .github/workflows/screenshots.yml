@@ -55,6 +55,7 @@ jobs:
           pro = [x for x in phones if x['name'].endswith('Pro')]
           print((pro or phones)[-1]['udid'])")
           echo "Device: $DEVICE"
+          echo "DEVICE=$DEVICE" >> "$GITHUB_ENV"
           xcrun simctl boot "$DEVICE"
           xcrun simctl bootstatus "$DEVICE" -b
           xcrun simctl status_bar "$DEVICE" override --time 9:41 --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3 || true
@@ -68,6 +69,25 @@ jobs:
               sleep 7
               xcrun simctl io "$DEVICE" screenshot "shots/$mode-$screen.png"
             done
+          done
+          ls -la shots
+
+      # Settings → Interface plays accents, dark tones and the light / dark switch by itself
+      # (PC_COLOR_DEMO, Debug builds only): once with full motion, once as with Reduce Motion on.
+      - name: Record colour changes
+        run: |
+          xcrun simctl ui "$DEVICE" appearance dark
+          for motion in full reduced; do
+            REDUCE=0; [ "$motion" = reduced ] && REDUCE=1
+            # Launch first, so the recording opens on the interface screen (the demo waits 3.5 s).
+            SIMCTL_CHILD_PC_DEMO=1 SIMCTL_CHILD_PC_SCREEN=interface SIMCTL_CHILD_PC_COLOR_DEMO=1 SIMCTL_CHILD_PC_REDUCE_MOTION=$REDUCE \
+              xcrun simctl launch --terminate-running-process "$DEVICE" com.pocketcode.app
+            sleep 1.5
+            xcrun simctl io "$DEVICE" recordVideo --codec=h264 --force "shots/colors-$motion.mp4" &
+            REC=$!
+            sleep 23
+            kill -INT "$REC"
+            wait "$REC" || true
           done
           ls -la shots
 

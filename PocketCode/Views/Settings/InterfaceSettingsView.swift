@@ -1,9 +1,11 @@
 import SwiftUI
+import UIKit
 
 /// Settings → Interface: every knob of how the app looks, with a live preview on top.
 struct InterfaceSettingsView: View {
     @EnvironmentObject private var settings: SettingsStore
     @State private var confirmReset = false
+    @State private var origins = ColorOrigins()
 
     var body: some View {
         NavyForm {
@@ -15,10 +17,11 @@ struct InterfaceSettingsView: View {
             }
 
             Section {
-                Picker("Тема", selection: $settings.appearance) {
+                Picker("Тема", selection: Binding(get: { settings.appearance }, set: { setAppearance($0) })) {
                     ForEach(AppearanceChoice.allCases) { Text($0.title).tag($0) }
                 }
                 .pickerStyle(.segmented)
+                .colorOrigin("theme", in: origins)
                 .listRowSeparator(.hidden)
 
                 VStack(alignment: .leading, spacing: 8) {
@@ -27,9 +30,9 @@ struct InterfaceSettingsView: View {
                     HStack(spacing: 8) {
                         ForEach(InterfaceTone.allCases) { tone in
                             ToneSwatch(tone: tone, selected: settings.ui.tone == tone) {
-                                settings.ui.tone = tone
-                                Haptics.selection()
+                                setTone(tone)
                             }
+                            .colorOrigin("tone-\(tone.rawValue)", in: origins)
                         }
                     }
                 }
@@ -41,8 +44,7 @@ struct InterfaceSettingsView: View {
                     HStack(spacing: 8) {
                         ForEach(AccentChoice.pickable) { choice in
                             Button {
-                                settings.accent = choice
-                                Haptics.selection()
+                                setAccent(choice)
                             } label: {
                                 RoundedRectangle(cornerRadius: Radius.control)
                                     .fill(choice.color)
@@ -62,6 +64,7 @@ struct InterfaceSettingsView: View {
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel(choice.title)
+                            .colorOrigin("accent-\(choice.rawValue)", in: origins)
                         }
                     }
                     .padding(.horizontal, 3)
@@ -206,6 +209,7 @@ struct InterfaceSettingsView: View {
                 } label: {
                     Label("Сбросить оформление", systemImage: "arrow.counterclockwise")
                 }
+                .colorOrigin("reset", in: origins)
             }
         }
         .navigationTitle("Интерфейс")
@@ -213,13 +217,75 @@ struct InterfaceSettingsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .confirmationDialog("Вернуть оформление по умолчанию?", isPresented: $confirmReset, titleVisibility: .visible) {
             Button("Сбросить", role: .destructive) {
-                settings.ui = InterfacePrefs()
-                settings.accent = .blue
-                settings.appearance = .system
-                settings.codeFontSize = 13
+                recolor(from: origins.center("reset"), appearance: .system) {
+                    settings.ui = InterfacePrefs()
+                    settings.accent = .blue
+                    settings.appearance = .system
+                    settings.codeFontSize = 13
+                }
             }
         }
+        #if DEBUG
+        .task { await playColorDemo() }
+        #endif
     }
+
+    // MARK: Colour changes
+
+    /// Every colour change spreads from the control that made it (see ColorTransition).
+    /// `appearance` is the theme the change switches to, if it switches one.
+    private func recolor(from point: CGPoint?, appearance: AppearanceChoice? = nil, _ change: () -> Void) {
+        let style = appearance.flatMap { $0 == settings.appearance ? nil : $0 }
+            .map { $0.colorScheme.map(UIUserInterfaceStyle.init) ?? .unspecified }
+        ColorTransition.run(from: point, style: style, animated: settings.ui.animations, change)
+    }
+
+    private func setAccent(_ choice: AccentChoice) {
+        guard choice != settings.accent else { return }
+        recolor(from: origins.center("accent-\(choice.rawValue)")) { settings.accent = choice }
+        Haptics.selection()
+    }
+
+    private func setTone(_ tone: InterfaceTone) {
+        guard tone != settings.ui.tone else { return }
+        recolor(from: origins.center("tone-\(tone.rawValue)")) { settings.ui.tone = tone }
+        Haptics.selection()
+    }
+
+    private func setAppearance(_ choice: AppearanceChoice) {
+        guard choice != settings.appearance else { return }
+        let all = AppearanceChoice.allCases
+        let point = ColorTransition.segmentCenter(in: origins.frames["theme"], index: all.firstIndex(of: choice) ?? 0, count: all.count)
+        recolor(from: point, appearance: choice) { settings.appearance = choice }
+    }
+
+    #if DEBUG
+    /// CI only (PC_COLOR_DEMO=1): goes through accents, tones and themes for the screen recording,
+    /// with three quick taps in a row, and puts everything back at the end.
+    private func playColorDemo() async {
+        guard ProcessInfo.processInfo.environment["PC_COLOR_DEMO"] == "1" else { return }
+        func pause(_ seconds: Double) async {
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+        }
+        settings.appearance = .dark
+        settings.accent = .blue
+        settings.ui.tone = .navy
+        await pause(3.5)
+        setAccent(.pink); await pause(1.6)
+        setAccent(.teal); await pause(1.6)
+        setTone(.graphite); await pause(1.6)
+        setTone(.black); await pause(1.6)
+        setAppearance(.light); await pause(1.8)
+        setAccent(.orange); await pause(1.6)
+        setAppearance(.dark); await pause(1.8)
+        setAccent(.purple); await pause(0.18)
+        setAccent(.red); await pause(0.18)
+        setAccent(.green); await pause(1.8)
+        setTone(.navy); await pause(1.6)
+        setAccent(.blue); await pause(1.6)
+        settings.appearance = .system
+    }
+    #endif
 }
 
 extension InterfaceSettingsView {
