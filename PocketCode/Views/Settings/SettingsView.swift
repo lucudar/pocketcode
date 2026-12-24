@@ -40,6 +40,7 @@ struct SettingsView: View {
                         } label: {
                             ProviderRow(provider: provider, hasKey: !(settings.apiKey(for: provider.id) ?? "").isEmpty)
                         }
+                        .listRowSeparator(.hidden)
                     }
                     .onDelete { offsets in
                         for i in offsets { settings.deleteProvider(settings.providers[i].id) }
@@ -47,6 +48,7 @@ struct SettingsView: View {
                     Button { newProvider = ProviderConfig.custom() } label: {
                         Label("Добавить провайдера", systemImage: "plus.circle.fill")
                     }
+                    .listRowSeparator(.hidden)
                 } header: {
                     Text("Провайдеры")
                 } footer: {
