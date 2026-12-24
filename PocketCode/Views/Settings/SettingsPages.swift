@@ -259,6 +259,7 @@ struct AboutSettingsView: View {
                 }
             } footer: {
                 Text("PocketCode — мобильный ИИ-агент для кода в духе opencode.")
+                    .multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity)
                     .padding(.top, 8)
             }
