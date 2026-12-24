@@ -5,6 +5,7 @@ enum Route: Hashable {
     case servers
     case settings
     case interface
+    case settingsPage(SettingsPage)
     case project(Project)
     case projectSettings(Project)
     case projectInstructions(Project)
@@ -42,6 +43,8 @@ struct RouteView: View {
             SettingsView()
         case .interface:
             InterfaceSettingsView()
+        case .settingsPage(let page):
+            SettingsPageView(page: page)
         case .project(let project):
             ProjectView(project: project)
         case .projectSettings(let project):

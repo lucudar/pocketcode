@@ -1,7 +1,8 @@
 import SwiftUI
 import UIKit
 
-/// Settings → Interface: every knob of how the app looks, with a live preview on top.
+/// Settings → Interface: a live preview, theme, dark background and accent first, then the
+/// rest of how the app looks, grouped one level deeper (text, chat, side menu).
 struct InterfaceSettingsView: View {
     @EnvironmentObject private var settings: SettingsStore
     @State private var confirmReset = false
@@ -73,17 +74,7 @@ struct InterfaceSettingsView: View {
             } header: {
                 Text("Цвета")
             } footer: {
-                Text("Фон меняет всю тёмную палитру: тёмно-синий как в Hermes, нейтральный графит или чистый чёрный для OLED-экранов. Акцент — цвет главных кнопок, переключателей и отметок.")
-            }
-
-            Section {
-                Toggle(isOn: $settings.ui.glass) {
-                    Label("Liquid Glass", systemImage: "circle.lefthalf.filled.righthalf.striped.horizontal")
-                }
-            } header: {
-                Text("Стекло")
-            } footer: {
-                Text(glassFooter)
+                Text("Фон меняет тёмную палитру: тёмно-синий, графит или чёрный для OLED. Акцент — цвет кнопок, переключателей и отметок.")
             }
 
             Section {
@@ -94,113 +85,35 @@ struct InterfaceSettingsView: View {
             }
 
             Section {
-                Picker(selection: $settings.ui.uiScale) {
-                    ForEach(TextScale.allCases) { Text($0.title).tag($0) }
-                } label: {
-                    Label("Размер интерфейса", systemImage: "textformat.size")
-                }
-                Picker(selection: $settings.ui.chatScale) {
-                    ForEach(TextScale.allCases) { Text($0.title).tag($0) }
-                } label: {
-                    Label("Размер текста в чате", systemImage: "text.bubble")
-                }
-                Picker(selection: $settings.ui.replyFont) {
-                    ForEach(ReplyFont.allCases) { font in
-                        Text(font.title).font(.system(.body, design: font.design)).tag(font)
+                NavigationLink(value: Route.settingsPage(.interfaceText)) {
+                    SettingsRow(title: "Текст", symbol: "textformat.size") {
+                        Text(settings.ui.uiScale.title)
                     }
-                } label: {
-                    Label("Шрифт ответов", systemImage: "textformat")
                 }
-                Picker(selection: $settings.ui.lineSpacing) {
-                    ForEach(LineSpacing.allCases) { Text($0.title).tag($0) }
-                } label: {
-                    Label("Межстрочный интервал", systemImage: "line.3.horizontal")
-                }
-                Toggle(isOn: $settings.ui.condensedTitles) {
-                    Label("Узкие заголовки", systemImage: "character")
-                }
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        Label("Размер кода", systemImage: "chevron.left.forwardslash.chevron.right")
-                        Spacer()
-                        Text("\(Int(settings.codeFontSize)) pt")
-                            .foregroundStyle(.secondary)
-                            .monospacedDigit()
+                NavigationLink(value: Route.settingsPage(.interfaceChat)) {
+                    SettingsRow(title: "Чат и поле ввода", symbol: "text.bubble") {
+                        Text(settings.ui.density.title)
                     }
-                    Slider(value: $settings.codeFontSize, in: 10...18, step: 1)
-                    Text("func hello() { print(\"PocketCode\") }")
-                        .font(.system(size: CGFloat(settings.codeFontSize), design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.6)
                 }
-                .padding(.vertical, 4)
-            } header: {
-                Text("Текст")
-            } footer: {
-                Text("Размер интерфейса меняет всё приложение, размер текста в чате — только переписку. Узкие заголовки — тонкий сжатый шрифт крупных надписей, как в Hermes.")
+                NavigationLink(value: Route.settingsPage(.interfaceSidebar)) {
+                    SettingsRow(title: "Боковое меню", symbol: "sidebar.left") {
+                        Text(settings.ui.groupSidebar ? "По проектам" : "Списком")
+                    }
+                }
             }
 
             Section {
-                Picker(selection: $settings.ui.density) {
-                    ForEach(Density.allCases) { Text($0.title).tag($0) }
-                } label: {
-                    Label("Плотность", systemImage: "rectangle.compress.vertical")
+                Toggle(isOn: $settings.ui.glass) {
+                    Label("Liquid Glass", systemImage: "circle.lefthalf.filled.righthalf.striped.horizontal")
                 }
-                Picker(selection: $settings.ui.userBubble) {
-                    ForEach(UserBubbleStyle.allCases) { Text($0.title).tag($0) }
-                } label: {
-                    Label("Мои сообщения", systemImage: "person.crop.square")
-                }
-                Picker(selection: $settings.ui.steps) {
-                    ForEach(StepsDisplay.allCases) { Text($0.title).tag($0) }
-                } label: {
-                    Label("Шаги агента", systemImage: "list.bullet.indent")
-                }
-                Toggle(isOn: $settings.ui.showReasoning) {
-                    Label("Показывать размышления", systemImage: "brain")
-                }
-                Toggle(isOn: $settings.ui.statusRow) {
-                    Label("Строка «агент работает»", systemImage: "ellipsis.rectangle")
-                }
-                Toggle(isOn: $settings.ui.scrollButton) {
-                    Label("Кнопка «вниз»", systemImage: "arrow.down.circle")
-                }
-            } header: {
-                Text("Чат")
-            } footer: {
-                Text("«Шаги агента»: свёрнуто — только заголовок группы; последние шаги — живая лента из трёх последних действий; все шаги — группы сразу раскрыты.")
-            }
-
-            Section("Поле ввода") {
-                Toggle(isOn: $settings.ui.spectrumEdge) {
-                    Label("Цветная полоса снизу", systemImage: "rectangle.bottomhalf.filled")
-                }
-                Toggle(isOn: $settings.ui.contextRing) {
-                    Label("Индикатор контекста", systemImage: "circle.dashed")
-                }
-                Toggle(isOn: $settings.ui.suggestions) {
-                    Label("Подсказки в новом чате", systemImage: "lightbulb")
-                }
-            }
-
-            Section("Боковое меню") {
-                Toggle(isOn: $settings.ui.groupSidebar) {
-                    Label("Группировать чаты по проектам", systemImage: "folder")
-                }
-                Toggle(isOn: $settings.ui.sidebarCounts) {
-                    Label("Число чатов у проекта", systemImage: "number")
-                }
-                .disabled(!settings.ui.groupSidebar)
-            }
-
-            Section("Поведение") {
                 Toggle(isOn: $settings.ui.haptics) {
                     Label("Виброотклик", systemImage: "iphone.radiowaves.left.and.right")
                 }
                 Toggle(isOn: $settings.ui.animations) {
                     Label("Анимации", systemImage: "sparkles")
                 }
+            } footer: {
+                Text(glassFooter)
             }
 
             Section {
@@ -288,12 +201,147 @@ struct InterfaceSettingsView: View {
     #endif
 }
 
+/// Settings → Interface → Текст.
+struct InterfaceTextSettingsView: View {
+    @EnvironmentObject private var settings: SettingsStore
+
+    var body: some View {
+        NavyForm {
+            Section {
+                Picker(selection: $settings.ui.uiScale) {
+                    ForEach(TextScale.allCases) { Text($0.title).tag($0) }
+                } label: {
+                    Label("Размер интерфейса", systemImage: "textformat.size")
+                }
+                Picker(selection: $settings.ui.chatScale) {
+                    ForEach(TextScale.allCases) { Text($0.title).tag($0) }
+                } label: {
+                    Label("Размер текста в чате", systemImage: "text.bubble")
+                }
+                Picker(selection: $settings.ui.replyFont) {
+                    ForEach(ReplyFont.allCases) { font in
+                        Text(font.title).font(.system(.body, design: font.design)).tag(font)
+                    }
+                } label: {
+                    Label("Шрифт ответов", systemImage: "textformat")
+                }
+                Picker(selection: $settings.ui.lineSpacing) {
+                    ForEach(LineSpacing.allCases) { Text($0.title).tag($0) }
+                } label: {
+                    Label("Межстрочный интервал", systemImage: "line.3.horizontal")
+                }
+                Toggle(isOn: $settings.ui.condensedTitles) {
+                    Label("Узкие заголовки", systemImage: "character")
+                }
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Label("Размер кода", systemImage: "chevron.left.forwardslash.chevron.right")
+                        Spacer()
+                        Text("\(Int(settings.codeFontSize)) pt")
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                    }
+                    Slider(value: $settings.codeFontSize, in: 10...18, step: 1)
+                    Text("func hello() { print(\"PocketCode\") }")
+                        .font(.system(size: CGFloat(settings.codeFontSize), design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                }
+                .padding(.vertical, 4)
+            } footer: {
+                Text("Размер интерфейса меняет всё приложение, размер текста в чате — только переписку. Узкие заголовки — сжатый шрифт крупных надписей.")
+            }
+        }
+        .navigationTitle("Текст")
+        .navBarBackground()
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// Settings → Interface → Чат и поле ввода.
+struct InterfaceChatSettingsView: View {
+    @EnvironmentObject private var settings: SettingsStore
+
+    var body: some View {
+        NavyForm {
+            Section {
+                Picker(selection: $settings.ui.density) {
+                    ForEach(Density.allCases) { Text($0.title).tag($0) }
+                } label: {
+                    Label("Плотность", systemImage: "rectangle.compress.vertical")
+                }
+                Picker(selection: $settings.ui.userBubble) {
+                    ForEach(UserBubbleStyle.allCases) { Text($0.title).tag($0) }
+                } label: {
+                    Label("Мои сообщения", systemImage: "person.crop.square")
+                }
+                Picker(selection: $settings.ui.steps) {
+                    ForEach(StepsDisplay.allCases) { Text($0.title).tag($0) }
+                } label: {
+                    Label("Шаги агента", systemImage: "list.bullet.indent")
+                }
+                Toggle(isOn: $settings.ui.showReasoning) {
+                    Label("Показывать размышления", systemImage: "brain")
+                }
+                Toggle(isOn: $settings.ui.statusRow) {
+                    Label("Строка «агент работает»", systemImage: "ellipsis.rectangle")
+                }
+                Toggle(isOn: $settings.ui.scrollButton) {
+                    Label("Кнопка «вниз»", systemImage: "arrow.down.circle")
+                }
+            } header: {
+                Text("Чат")
+            } footer: {
+                Text("Шаги агента: только заголовок группы, три последних действия или все сразу.")
+            }
+
+            Section("Поле ввода") {
+                Toggle(isOn: $settings.ui.spectrumEdge) {
+                    Label("Цветная полоса снизу", systemImage: "rectangle.bottomhalf.filled")
+                }
+                Toggle(isOn: $settings.ui.contextRing) {
+                    Label("Индикатор контекста", systemImage: "circle.dashed")
+                }
+                Toggle(isOn: $settings.ui.suggestions) {
+                    Label("Подсказки в новом чате", systemImage: "lightbulb")
+                }
+            }
+        }
+        .navigationTitle("Чат и поле ввода")
+        .navBarBackground()
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// Settings → Interface → Боковое меню.
+struct InterfaceSidebarSettingsView: View {
+    @EnvironmentObject private var settings: SettingsStore
+
+    var body: some View {
+        NavyForm {
+            Section {
+                Toggle(isOn: $settings.ui.groupSidebar) {
+                    Label("Группировать чаты по проектам", systemImage: "folder")
+                }
+                Toggle(isOn: $settings.ui.sidebarCounts) {
+                    Label("Число чатов у проекта", systemImage: "number")
+                }
+                .disabled(!settings.ui.groupSidebar)
+            }
+        }
+        .navigationTitle("Боковое меню")
+        .navBarBackground()
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
 extension InterfaceSettingsView {
     private var glassFooter: String {
         if #available(iOS 26.0, *) {
-            return "Поле ввода, подсказки, баннеры и кнопки — из «жидкого стекла» Apple: оно преломляет то, что под ним, и откликается на касания. Выключите для плоского стиля."
+            return "Liquid Glass — «жидкое стекло» Apple у поля ввода, баннеров и кнопок. Выключите для плоского стиля."
         }
-        return "Liquid Glass появился в iOS 26. На этой версии iOS вместо него используется матовое стекло."
+        return "Liquid Glass появился в iOS 26, здесь вместо него матовое стекло."
     }
 }
 

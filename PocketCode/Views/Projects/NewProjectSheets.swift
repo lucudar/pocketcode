@@ -121,7 +121,7 @@ struct GitHubImportSheet: View {
                         let suffix = selectedBranch.map { " (ветка \($0))" } ?? ""
                         Text(LocalizedStringKey("Будет импортирован **\(repo.owner)/\(repo.name)**\(suffix)"))
                     } else {
-                        Text("Например: `vercel/next.js` или `https://github.com/user/project`. Для приватных репозиториев добавьте токен в настройках.")
+                        Text("Например: `vercel/next.js` или `https://github.com/user/project`. Для приватных репозиториев добавьте токен в Настройки → Подключения.")
                     }
                 }
 

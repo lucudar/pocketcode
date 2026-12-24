@@ -168,7 +168,11 @@ final class SettingsStore: ObservableObject {
     }
 
     func setAPIKey(_ key: String, for providerID: String) {
-        Keychain.set(key.trimmingCharacters(in: .whitespacesAndNewlines), for: "provider.\(providerID)")
+        let key = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Keys live in the keychain, not in a @Published property: without this the settings
+        // screens keep showing "Нет ключа" after only the key was changed.
+        if key != (apiKey(for: providerID) ?? "") { objectWillChange.send() }
+        Keychain.set(key, for: "provider.\(providerID)")
     }
 
     func provider(_ id: String) -> ProviderConfig? {

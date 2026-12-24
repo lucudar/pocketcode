@@ -4,7 +4,9 @@ import SwiftUI
 /// variables. CI uses it to take simulator screenshots of every main screen.
 ///
 ///     PC_DEMO=1          create demo projects and chats (idempotent)
-///     PC_SCREEN=<name>   chat | empty | sidebar | projects | project | settings | interface | servers
+///     PC_SCREEN=<name>   chat | empty | sidebar | projects | project | settings | interface | servers,
+///                        or a settings screen: providers | agent | prompts | connections | background |
+///                        about | interface-text | interface-chat | interface-sidebar
 ///     PC_COLOR_DEMO=1    on the interface screen, play the colour changes for a screen recording
 ///     PC_REDUCE_MOTION=1 colour changes behave as with iOS Reduce Motion on
 @MainActor
@@ -45,10 +47,30 @@ enum DebugLaunch {
         case "interface":
             router.push(.settings)
             router.push(.interface)
+        case "providers": openSettings(.providers)
+        case "agent": openSettings(.agent)
+        case "prompts": openSettings(.agent, .prompts)
+        case "connections": openSettings(.connections)
+        case "background": openSettings(.background)
+        case "about": openSettings(.about)
+        case "interface-text": openSettings(interface: .interfaceText)
+        case "interface-chat": openSettings(interface: .interfaceChat)
+        case "interface-sidebar": openSettings(interface: .interfaceSidebar)
         case "servers":
             router.push(.servers)
         default:
             break
+        }
+
+        /// Opens settings and then the given inner screens, the way a person taps through them.
+        func openSettings(_ pages: SettingsPage...) {
+            router.push(.settings)
+            pages.forEach { router.push(.settingsPage($0)) }
+        }
+        func openSettings(interface page: SettingsPage) {
+            router.push(.settings)
+            router.push(.interface)
+            router.push(.settingsPage(page))
         }
         #endif
     }

@@ -318,7 +318,7 @@ struct TerminalSheet: View {
         NavyList {
             if settings.sshHosts.isEmpty {
                 Section {
-                    Text("Добавьте сервер (VPS) в настройках, чтобы выполнять на нём команды прямо из чата — вручную или поручая агенту.")
+                    Text("Добавьте сервер (VPS) в Настройки → Подключения, чтобы выполнять на нём команды прямо из чата — вручную или поручая агенту.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }

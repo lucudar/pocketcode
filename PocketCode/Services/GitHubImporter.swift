@@ -86,11 +86,11 @@ struct GitHubImporter {
         case 200..<300:
             return JSONValue.parse(data) ?? .null
         case 404:
-            throw LLMError(message: "Репозиторий не найден. Если он приватный — добавьте GitHub-токен в настройках.")
+            throw LLMError(message: "Репозиторий не найден. Если он приватный — добавьте токен GitHub в Настройки → Подключения.")
         case 401:
             throw LLMError(message: "GitHub-токен недействителен.")
         case 403, 429:
-            throw LLMError(message: "Превышен лимит GitHub API. Добавьте токен в настройках или попробуйте позже.")
+            throw LLMError(message: "Превышен лимит GitHub API. Добавьте токен в Настройки → Подключения или попробуйте позже.")
         default:
             throw LLMError(message: HTTP.errorMessage(data: data, status: status))
         }
