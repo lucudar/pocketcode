@@ -75,4 +75,21 @@ final class ColorTransitionTests: XCTestCase {
             last = time
         }
     }
+
+    @MainActor
+    func testGlassVeilStaysUntilTheLastQuickSwitchIsDone() {
+        let veil = GlassVeil()
+        XCTAssertEqual(veil.opacity, 0)
+        veil.hold()
+        veil.hold()
+        XCTAssertEqual(veil.opacity, 1)
+        veil.release()
+        XCTAssertEqual(veil.opacity, 1, "the second switch is still playing")
+        veil.release()
+        XCTAssertEqual(veil.opacity, 0)
+        veil.release()
+        XCTAssertEqual(veil.opacity, 0, "an extra release does nothing")
+        veil.hold()
+        XCTAssertEqual(veil.opacity, 1, "an extra release does not cancel the next hold")
+    }
 }

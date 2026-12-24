@@ -20,7 +20,9 @@ private struct GlassSurface<S: Shape>: ViewModifier {
         if ui.glass {
             #if compiler(>=6.2)
             if #available(iOS 26.0, *) {
-                content.glassEffect(glass, in: shape)
+                content
+                    .background { if tint == nil { GlassVeilFill(shape: shape, color: fallback) } }
+                    .glassEffect(glass, in: shape)
             } else {
                 frosted(content)
             }
@@ -52,6 +54,64 @@ private struct GlassSurface<S: Shape>: ViewModifier {
         return value
     }
     #endif
+}
+
+/// Covers Liquid Glass with its flat final colour while a light / dark switch plays.
+///
+/// The system draws glass and animates its light / dark change on its own, after the app has
+/// switched, over about half a second: inside the colour circle (ColorTransition) a field would
+/// still look grey or dark. Under the content and over the glass, this fill already has the new
+/// colour; once the glass has settled, it fades out and the glass shows again. The views
+/// themselves are never replaced, so a field keeps its text, focus and keyboard.
+@MainActor
+@Observable
+final class GlassVeil {
+    static let shared = GlassVeil()
+
+    /// How much of the flat colour covers the glass: 1 during a switch, 0 otherwise.
+    private(set) var opacity: Double = 0
+    private var holds = 0
+
+    /// Covers the glass at once. Each `hold` is undone by one `release`; quick switches stack.
+    func hold() {
+        holds += 1
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { opacity = 1 }
+    }
+
+    /// Undoes one `hold`; the last one fades the cover out over `fade` seconds.
+    func release(fade: TimeInterval = 0) {
+        guard holds > 0 else { return }
+        holds -= 1
+        guard holds == 0 else { return }
+        if fade > 0 {
+            withAnimation(.easeOut(duration: fade)) { opacity = 0 }
+        } else {
+            opacity = 0
+        }
+    }
+
+    /// Undoes one `hold` after `delay` seconds.
+    func release(after delay: TimeInterval, fade: TimeInterval) {
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: UInt64(max(delay, 0) * 1_000_000_000))
+            release(fade: fade)
+        }
+    }
+}
+
+/// The flat cover of one glass shape (see `GlassVeil`). Its own view, so only these redraw.
+private struct GlassVeilFill<S: Shape>: View {
+    let shape: S
+    let color: Color
+
+    var body: some View {
+        let opacity = GlassVeil.shared.opacity
+        if opacity > 0 {
+            shape.fill(color).opacity(opacity).allowsHitTesting(false)
+        }
+    }
 }
 
 extension View {

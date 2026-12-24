@@ -21,6 +21,13 @@ enum ColorTransition {
     static let revealDuration: CFTimeInterval = 0.6
     /// Time of the Reduce Motion crossfade.
     static let fadeDuration: TimeInterval = 0.3
+    /// With Reduce Motion, how long the old screen stays on a light / dark switch before it fades:
+    /// the navigation bar's back button and title take this long to take the new look.
+    static let systemSettle: TimeInterval = 0.4
+    /// How long glass stays covered by its flat colour after the old screen is gone (`GlassVeil`),
+    /// and how long the cover then takes to fade.
+    static let glassSettle: TimeInterval = 0.3
+    static let glassFade: TimeInterval = 0.35
 
     private static var overlay: OverlayWindow?
 
@@ -61,12 +68,17 @@ enum ColorTransition {
         // that already shows the new colours. So the switch happens with UIKit animations off, the
         // fades the system still starts are settled at once, and the circle starts only once the
         // app below has the new look everywhere. The status bar flips as the circle reaches it.
+        // Liquid Glass animates its switch in the system renderer, out of the app's reach: it is
+        // covered by its flat new colour until it has settled (GlassVeil).
         let target = resolved(style, in: window)
         let wasEnabled = UIView.areAnimationsEnabled
         UIView.setAnimationsEnabled(false)
         var transaction = Transaction()
         transaction.disablesAnimations = true
-        withTransaction(transaction) { change() }
+        withTransaction(transaction) {
+            GlassVeil.shared.hold()
+            change()
+        }
         AppearanceSettler(window: window, target: target, restoreAnimations: wasEnabled) {
             start(layer, from: center, statusBar: target)
         }.begin()
@@ -81,10 +93,17 @@ enum ColorTransition {
 
     private static func start(_ layer: UIView, from center: CGPoint, statusBar style: UIUserInterfaceStyle?) {
         if reduceMotion {
-            fade(layer)
-            if let style { flipStatusBar(to: style, after: fadeDuration / 2) }
+            let hold = style == nil ? 0 : systemSettle
+            fade(layer, after: hold)
+            if let style {
+                flipStatusBar(to: style, after: hold + fadeDuration / 2)
+                GlassVeil.shared.release(after: hold + fadeDuration + glassSettle, fade: glassFade)
+            }
         } else {
             reveal(layer, from: center)
+            if style != nil {
+                GlassVeil.shared.release(after: revealDuration + glassSettle, fade: glassFade)
+            }
             if let style, let window = layer.window {
                 let bar = window.windowScene?.statusBarManager?.statusBarFrame ?? .zero
                 let point = CGPoint(x: bar.isEmpty ? layer.bounds.midX : bar.midX, y: bar.isEmpty ? 0 : bar.midY)
@@ -189,8 +208,8 @@ enum ColorTransition {
         CATransaction.commit()
     }
 
-    private static func fade(_ view: UIView) {
-        UIView.animate(withDuration: fadeDuration, delay: 0, options: [.curveEaseInOut, .allowUserInteraction]) {
+    private static func fade(_ view: UIView, after delay: TimeInterval) {
+        UIView.animate(withDuration: fadeDuration, delay: delay, options: [.curveEaseInOut, .allowUserInteraction]) {
             view.alpha = 0
         } completion: { _ in
             finish(view)
