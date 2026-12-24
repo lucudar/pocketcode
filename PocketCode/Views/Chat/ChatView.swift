@@ -198,7 +198,7 @@ struct ChatView: View {
                         Label("Скопировать чат", systemImage: "doc.on.doc")
                     }
                     if controller.supportsCompaction {
-                        Section(contextSummary) {
+                        SwiftUI.Section(contextSummary) { // plain Text title for the menu
                             Button {
                                 controller.compact()
                             } label: {
@@ -208,7 +208,7 @@ struct ChatView: View {
                         }
                     }
                     if let usage = controller.usageLabel {
-                        Section("Токены") { Text(usage) }
+                        SwiftUI.Section("Токены") { Text(usage) }
                     }
                 } label: {
                     HStack(spacing: 4) {
@@ -409,7 +409,7 @@ struct ChatView: View {
     private var contextGauge: some View {
         if ui.contextRing && controller.supportsCompaction && controller.contextTokens > 0 && controller.contextWindow > 0 {
             Menu {
-                Section(contextSummary) {
+                SwiftUI.Section(contextSummary) { // plain Text title for the menu
                     Button {
                         controller.compact()
                     } label: {
