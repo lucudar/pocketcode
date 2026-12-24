@@ -465,7 +465,7 @@ struct ChatView: View {
                 promptPicker
                 Divider()
                 Button {
-                    router.push(.settings)
+                    router.push(.settingsPage(.prompts))
                 } label: {
                     Label("Настроить промпты", systemImage: "slider.horizontal.3")
                 }

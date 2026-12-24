@@ -63,7 +63,7 @@ jobs:
           mkdir -p shots
           for mode in dark light; do
             xcrun simctl ui "$DEVICE" appearance $mode
-            for screen in chat empty sidebar projects project settings editor editor-find github-diff search; do
+            for screen in chat empty sidebar projects project settings providers agent prompts connections background about interface interface-text interface-chat interface-sidebar editor editor-find github-diff search; do
               SIMCTL_CHILD_PC_DEMO=1 SIMCTL_CHILD_PC_SCREEN=$screen \
                 xcrun simctl launch --terminate-running-process "$DEVICE" com.pocketcode.app
               sleep 7

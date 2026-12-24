@@ -1,250 +1,76 @@
 import SwiftUI
 
+/// Settings: a short main screen of four cards. Every group opens one level deeper, where the
+/// settings and their (short) explanations live.
 struct SettingsView: View {
     @EnvironmentObject private var settings: SettingsStore
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.accent) private var accent
 
     @State private var showModelPicker = false
-    @State private var editingServer: ServerConfig?
-    @State private var newProvider: ProviderConfig?
-    @State private var editingMCP: MCPServerConfig?
-    @State private var editingSSH: SSHHostConfig?
 
     var body: some View {
             NavyForm {
-                Section("Модель") {
+                Section {
                     Button { showModelPicker = true } label: {
-                        HStack {
-                            Label("По умолчанию", systemImage: "cpu")
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
-                                .fixedSize()
-                            Spacer(minLength: 8)
-                            // Имя модели важнее подписи: обычные имена видны целиком,
-                            // обрезаются только очень длинные, и то посередине.
+                        SettingsRow(title: "Модель", symbol: "cpu") {
+                            // Model names matter more than the title: long ones are cut in the middle.
                             Text(defaultModelLabel)
-                                .font(.subheadline)
-                                .foregroundStyle(Color.inkSecondary)
-                                .lineLimit(1)
                                 .truncationMode(.middle)
-                                .layoutPriority(1)
                         }
                     }
-                }
-
-                Section {
-                    ForEach(settings.providers) { provider in
-                        NavigationLink {
-                            ProviderEditView(provider: provider, isNew: false)
-                        } label: {
-                            ProviderRow(provider: provider, hasKey: !(settings.apiKey(for: provider.id) ?? "").isEmpty)
-                        }
-                    }
-                    .onDelete { offsets in
-                        for i in offsets { settings.deleteProvider(settings.providers[i].id) }
-                    }
-                    Button { newProvider = ProviderConfig.custom() } label: {
-                        Label("Добавить провайдера", systemImage: "plus.circle.fill")
-                    }
-                } header: {
-                    Text("Провайдеры")
-                } footer: {
-                    Text("Любой сервис с OpenAI-совместимым или Anthropic API: укажите адрес и ключ, затем загрузите все модели одной кнопкой. Ключи хранятся в Связке ключей iOS.")
-                }
-
-                Section("Компьютеры с opencode") {
-                    ForEach(settings.servers) { server in
-                        Button { editingServer = server } label: {
-                            HStack(spacing: 12) {
-                                IconTile(symbol: "desktopcomputer", color: .indigo, size: 30)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(server.name).foregroundStyle(.primary)
-                                    Text(server.url).font(.caption.monospaced()).foregroundStyle(.secondary)
-                                }
+                    NavigationLink(value: Route.settingsPage(.providers)) {
+                        SettingsRow(title: "Провайдеры", symbol: "key") {
+                            if missingKeys > 0 {
+                                StatusChip(text: "Нет ключа", tint: .statusPending)
+                                    .accessibilityLabel(missingKeys == 1 ? "Ключ API не задан" : "Ключ API не задан у \(missingKeys) провайдеров")
+                            } else {
+                                Text(SettingsSummary.providers(settings.providers))
                             }
                         }
                     }
-                    .onDelete { offsets in
-                        for i in offsets { settings.deleteServer(settings.servers[i].id) }
-                    }
-                    Button { editingServer = ServerConfig.new() } label: {
-                        Label("Подключить компьютер", systemImage: "plus.circle.fill")
-                    }
-                }
-
-                Section {
-                    Picker(selection: $settings.contextWindow) {
-                        Text("Авто").tag(0)
-                        ForEach([32_000, 64_000, 128_000, 200_000, 256_000, 400_000, 1_000_000], id: \.self) { n in
-                            Text(Fmt.tokens(n).replacingOccurrences(of: ".0", with: "")).tag(n)
-                        }
-                    } label: {
-                        Label("Окно контекста", systemImage: "rectangle.stack")
-                    }
-                    Toggle(isOn: $settings.autoCompact) {
-                        Label("Автосжатие контекста", systemImage: "arrow.down.right.and.arrow.up.left")
-                    }
-                    NavigationLink {
-                        SystemPromptsView()
-                    } label: {
-                        HStack {
-                            Label("Системные промпты", systemImage: "text.quote")
-                            Spacer()
-                            Text(settings.activePrompt?.name ?? (settings.systemPrompts.isEmpty ? "Нет" : "Не выбран"))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
+                    NavigationLink(value: Route.settingsPage(.agent)) {
+                        SettingsRow(title: "Агент", symbol: "slider.horizontal.3") {
+                            Text(SettingsSummary.contextWindow(settings.contextWindow))
                         }
                     }
-                } header: {
-                    Text("Агент")
-                } footer: {
-                    Text("Агент работает без лимита шагов, пока не закончит задачу. Когда разговор займёт 80% окна контекста, он сам сожмёт старую историю в сводку, а последние сообщения оставит как есть. «Авто» подбирает окно по названию модели. Промптов может быть несколько: один основной, а в любом чате можно выбрать другой через «+».")
                 }
 
                 Section {
-                    Toggle(isOn: $settings.backgroundMode) {
-                        Label("Работать в фоне", systemImage: "moon.zzz")
+                    NavigationLink(value: Route.settingsPage(.connections)) {
+                        SettingsRow(title: "Подключения", symbol: "point.3.connected.trianglepath.dotted") {
+                            Text(SettingsSummary.count(settings.servers.count + settings.sshHosts.count + settings.mcpServers.count))
+                        }
                     }
-                    Toggle(isOn: $settings.liveActivities) {
-                        Label("Dynamic Island", systemImage: "capsule.inset.filled")
-                    }
-                    Toggle(isOn: $settings.notifyOnFinish) {
-                        Label("Уведомлять о завершении", systemImage: "bell")
-                    }
-                } header: {
-                    Text("Фон")
-                } footer: {
-                    Text("Пока агент работает, приложение не засыпает после сворачивания, поэтому запрос к модели не обрывается с ошибкой соединения. Ход работы виден в Dynamic Island и на экране блокировки, а по окончании приходит уведомление. Если связь всё же пропадёт, агент сам повторит запрос.")
                 }
 
                 Section {
-                    ForEach(settings.sshHosts) { host in
-                        Button { editingSSH = host } label: {
-                            HStack(spacing: 12) {
-                                IconTile(symbol: "server.rack", color: .purple, size: 30)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(host.name).foregroundStyle(.primary)
-                                    Text(host.address).font(.caption.monospaced()).foregroundStyle(.secondary)
-                                }
+                    NavigationLink(value: Route.interface) {
+                        SettingsRow(title: "Интерфейс", symbol: "paintpalette") {
+                            HStack(spacing: 8) {
+                                RoundedRectangle(cornerRadius: Radius.chip)
+                                    .fill(settings.accent.color)
+                                    .frame(width: 14, height: 14)
+                                Text(settings.ui.tone.title)
                             }
                         }
                     }
-                    .onDelete { offsets in
-                        for i in offsets { settings.deleteSSH(settings.sshHosts[i].id) }
-                    }
-                    Button { editingSSH = SSHHostConfig(name: "Мой сервер", host: "") } label: {
-                        Label("Добавить сервер", systemImage: "plus.circle.fill")
-                    }
-                } header: {
-                    Text("Серверы (SSH)")
-                } footer: {
-                    Text("Подключите VPS к чату через «+» → Терминал: команды можно выполнять самому (начните сообщение с «!») или поручать агенту.")
-                }
-
-                Section {
-                    ForEach(settings.mcpServers) { server in
-                        Button { editingMCP = server } label: {
-                            HStack(spacing: 12) {
-                                IconTile(symbol: "puzzlepiece.extension", color: .teal, size: 30)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(server.name).foregroundStyle(.primary)
-                                    Text(server.url).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1)
-                                }
-                                Spacer()
-                                if !server.enabled {
-                                    Text("Выкл").font(.caption).foregroundStyle(.secondary)
-                                }
-                            }
+                    NavigationLink(value: Route.settingsPage(.background)) {
+                        SettingsRow(title: "Фон и уведомления", symbol: "moon.zzz") {
+                            Text(SettingsSummary.onOff(settings.backgroundMode))
                         }
                     }
-                    .onDelete { offsets in
-                        for i in offsets { settings.deleteMCP(settings.mcpServers[i].id) }
-                    }
-                    Button { editingMCP = MCPServerConfig(name: "", url: "https://") } label: {
-                        Label("Добавить MCP-сервер", systemImage: "plus.circle.fill")
-                    }
-                } header: {
-                    Text("MCP")
-                } footer: {
-                    Text("Удалённые MCP-серверы (Streamable HTTP). Их инструменты доступны агенту; первый вызов каждого инструмента вы подтверждаете.")
                 }
 
                 Section {
-                    SecureField("ghp_…", text: $settings.githubToken)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .font(.body.monospaced())
-                } header: {
-                    Text("Токен GitHub")
-                } footer: {
-                    Text("Необязательно. Нужен для приватных репозиториев и чтобы не упираться в лимиты API при импорте.")
-                }
-
-                Section {
-                    NavigationLink {
-                        InterfaceSettingsView()
-                    } label: {
-                        HStack(spacing: 12) {
-                            Label("Интерфейс", systemImage: "paintpalette")
-                            Spacer()
-                            RoundedRectangle(cornerRadius: Radius.chip)
-                                .fill(settings.accent.color)
-                                .frame(width: 14, height: 14)
-                            Text(settings.ui.tone.title)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
+                    NavigationLink(value: Route.settingsPage(.about)) {
+                        SettingsRow(title: "О приложении", symbol: "info.circle") {
+                            Text(SettingsSummary.appVersion)
                         }
                     }
-                } header: {
-                    Text("Оформление")
-                } footer: {
-                    Text("Тема, цвет фона и акцента, размер текста, шрифт ответов, вид сообщений и шагов агента, поле ввода и боковое меню.")
-                }
-
-
-                Section {
-                    HStack {
-                        Text("Версия")
-                        Spacer()
-                        Text(appVersion).foregroundStyle(.secondary)
-                    }
-                    Link(destination: URL(string: "https://opencode.ai/docs")!) {
-                        Label("Документация opencode", systemImage: "book")
-                    }
-                } footer: {
-                    Text("PocketCode — мобильный ИИ-агент для кода в духе opencode.")
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 8)
                 }
             }
             .warmBackground()
             .navigationTitle("Настройки")
             .navigationBarTitleDisplayMode(.inline)
-            .sheet(item: $editingMCP) { server in
-                NavigationStack {
-                    MCPEditView(server: server, isNew: !settings.mcpServers.contains { $0.id == server.id })
-                }
-                .environmentObject(settings)
-            }
-            .sheet(item: $editingSSH) { host in
-                NavigationStack {
-                    SSHHostEditView(host: host, isNew: !settings.sshHosts.contains { $0.id == host.id })
-                }
-                .environmentObject(settings)
-            }
-            .sheet(item: $newProvider) { provider in
-                NavigationStack {
-                    ProviderEditView(provider: provider, isNew: true)
-                }
-                .environmentObject(settings)
-            }
-            .sheet(item: $editingServer) { server in
-                NavigationStack {
-                    ServerEditView(server: server, isNew: !settings.servers.contains { $0.id == server.id })
-                }
-                .environmentObject(settings)
-            }
             .sheet(isPresented: $showModelPicker) {
                 ModelPickerView(groups: settings.modelGroups(), selected: settings.defaultModel, effort: $settings.defaultEffort) { ref in
                     if let ref { settings.defaultModel = ref }
@@ -254,16 +80,36 @@ struct SettingsView: View {
             }
     }
 
+    private var missingKeys: Int {
+        SettingsSummary.missingKeys(settings.providers) { settings.apiKey(for: $0) }
+    }
+
     /// "model · effort", the same way the chat's model button shows it.
     private var defaultModelLabel: String {
         guard let short = settings.resolve(settings.defaultModel)?.ref.short else { return "Не выбрана" }
         return settings.defaultEffort.isOn ? "\(short) · \(settings.defaultEffort.title)" : short
     }
+}
 
-    private var appVersion: String {
-        let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
-        let b = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
-        return "\(v) (\(b))"
+/// One row of a settings card: an icon and a title on the left, a quiet value on the right.
+struct SettingsRow<Value: View>: View {
+    let title: String
+    let symbol: String
+    @ViewBuilder var value: () -> Value
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Label(title, systemImage: symbol)
+                .foregroundStyle(Color.ink)
+                .lineLimit(1)
+                .layoutPriority(2)
+            Spacer(minLength: 8)
+            value()
+                .font(.subheadline)
+                .foregroundStyle(Color.inkSecondary)
+                .lineLimit(1)
+                .layoutPriority(1)
+        }
     }
 }
 
