@@ -260,30 +260,6 @@ struct NavyList<Content: View>: View {
     }
 }
 
-/// Rounds a list row's content up to whole points. With the app face, a row of two text lines
-/// can be a fraction of a point tall; the cells below it then start between pixels and the page
-/// shows through as a one-pixel line between two row backgrounds of a card. Put it on a row's own
-/// content, never around a Section or a group of Sections: there it would turn the whole group
-/// into a single row.
-struct WholePointHeight: ViewModifier {
-    @State private var height: CGFloat = 0
-
-    func body(content: Content) -> some View {
-        content
-            .onGeometryChange(for: CGFloat.self) { proxy in
-                proxy.size.height
-            } action: { value in
-                height = value
-            }
-            .frame(minHeight: height > 0 ? (height - 0.001).rounded(.up) : nil)
-    }
-}
-
-extension View {
-    /// See `WholePointHeight`.
-    func wholePointHeight() -> some View { modifier(WholePointHeight()) }
-}
-
 // MARK: - Project tile
 
 /// A project's square tile: its color, and its icon or first letter.
