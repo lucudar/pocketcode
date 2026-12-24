@@ -63,7 +63,10 @@ final class CodeFileLayoutTests: XCTestCase {
     @MainActor
     private func findScroll(in view: UIView) -> UIScrollView? {
         if let scroll = view as? UIScrollView { return scroll }
-        return view.subviews.lazy.compactMap { findScroll(in: $0) }.first
+        for subview in view.subviews {
+            if let scroll = findScroll(in: subview) { return scroll }
+        }
+        return nil
     }
 
     @MainActor
